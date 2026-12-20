@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Fake `sudo -u USER cmd...` -> bedoone taghir-e user (test bedoone root)
+set -uo pipefail
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -u) shift 2 ;;
+        -*) shift ;;
+        *) break ;;
+    esac
+done
+exec "$@"

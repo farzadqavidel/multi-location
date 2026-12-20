@@ -1,0 +1,35 @@
+# Changelog
+
+## [5.0.0] — 2026-12-20
+
+### Removed
+- **All automatic panel integration** (PasarGuard / Marzban / x-ui): `panel_login`, `panel_menu`,
+  `panel_batch_create`, core/host discovery, inbound cloning, outbound + routing injection,
+  Xray restart handling, `pasargad_panel.conf` and related caches. Option 9 is now the Fixed Exit
+  IP Manager. Legacy files are deleted by `purge_legacy_panel_files`; objects already created in a
+  panel must be removed there.
+
+### Added
+- **Fixed exit IPs.** Each node samples real exits, scores them and pins the winning relay
+  fingerprint (`ExitNodes $FP` + `StrictNodes 1`), verified with three subsequent requests.
+  State lives in `state/node_<CC>_<port>.json` and survives restarts and the cron healer.
+- **Quality ranking**: stopforumspam `confidence`/`frequency` (free, no key), DNSBL
+  (`bl.spamcop.net`), Tor `BadExit` exclusion, consensus weight, relay uptime, measured latency;
+  duplicate `/24`s are penalised and pool mode picks across distinct `/24`s.
+- Pool mode (`PIN_MODE=pool`, 2–4 relays) so a single relay failure does not kill the node.
+- `--pin CC`, `--status`, `--help` CLI flags for scripting; auto-heal no longer restarts blindly —
+  it re-pins only when the pinned relay actually left the consensus.
+- `ClientUseIPv6 0` in every instance; SOCKS binds to `127.0.0.1` by default (`SOCKS_BIND`).
+- Tests: `tests/run-tests.sh` (54 assertions) and `tests/sim-e2e.sh` (25 assertions) with a
+  simulated `tor`/`curl`/`sudo`, covering pinning, verification, pool mode, relay death and re-pin.
+
+### Fixed
+- The V4.5 “IP reputation” check parsed `abuser_score` from `api.ipapi.is`, but the free tier does
+  not return that field — every IP was reported clean and accepted.
+- Relay uptime was always 0: Onionoo returns `last_restarted` as `YYYY-MM-DD HH:MM:SS`, which is
+  not ISO-8601 and made `fromdateiso8601` fail.
+- `pkill` + fixed `sleep` replaced by a wait-for-exit loop (no more `Address already in use`).
+- Menu `[8]` (locked) removed; ports are documented in the `NODES` table.
+
+## [4.5.0]
+- Last version with the PasarGuard API integration.

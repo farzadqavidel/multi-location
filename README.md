@@ -1,0 +1,198 @@
+# Tor Automate Engine — V5.0 (Fixed-Exit Edition)
+
+Automated Tor node management engine: many country exits on one server, one SOCKS5 port per
+country, and — new in V5.0 — **a fixed, quality-ranked exit IP per node** instead of a new IP on
+every connection.
+
+> **V5.0 removes the automatic panel integration** (PasarGuard / Marzban / x-ui API). The engine
+> no longer logs into a panel, no longer clones inbounds, and no longer writes outbounds, routing
+> rules or hosts. It only manages Tor instances and their SOCKS ports.
+
+---
+
+## What changed vs V4.5
+
+| | V4.5 | V5.0 |
+|---|---|---|
+| Exit IP | `ExitNodes {cc}` — Tor picks a **new relay per circuit**, so the IP changes on every connection | samples real exits, scores them, then pins the fingerprint: `ExitNodes $FP` + `StrictNodes 1` → **one stable IP** |
+| IP quality | `api.ipapi.is` `abuser_score` — **the free tier returns no such field**, so `grep High` never matched and every IP was accepted | risk from **stopforumspam** (free, no key) + **DNSBL**, plus Tor flags, consensus weight, uptime and measured latency |
+| Selection | first IP that answered, up to 3 retries | up to *N* sampled exits ranked by `score`, best one pinned, best-of-`/24` kept distinct for pool mode |
+| Panel | option 9 = PasarGuard API (login, core upload, hosts, xray restart) | option 9 = **Fixed Exit IP Manager** (pin / re-pin / inspect) |
+| Auto-heal | restarted the instance, accepting whatever IP came | checks the pin first; re-pins **only** when the pinned relay is really gone |
+| SOCKS | `0.0.0.0` | `127.0.0.1` by default (`SOCKS_BIND`); IPv6 disabled in the client |
+| Tests | none | 54 unit tests + 25 simulated end-to-end assertions (`tests/`) |
+
+### Why the IP used to change
+
+`ExitNodes {de}` only means “*a* German relay”. Tor chooses the exit **per circuit**, and a new
+connection = a new circuit = a new relay = a new IP. A country is not an IP address. The only way
+to hold one IP is to pin a **relay fingerprint**, which is exactly what V5.0 does.
+
+---
+
+## Requirements
+
+- Ubuntu 22+ / Debian 11+ (systemd, `debian-tor` or `tor` user)
+- Root access
+- `tor`, `tor-geoipdb`, `curl`, `jq`, `cron`
+
+---
+
+## Installation
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/<you>/tor-automate/main/install.sh)
+```
+
+or, from a clone:
+
+```bash
+git clone <repo> tor-automate && cd tor-automate
+sudo bash install.sh          # or: sudo ./tor-automate.sh  → option 1
+```
+
+`install.sh` honours `REPO=<raw-url-base>` so a fork can be installed without editing the script.
+
+---
+
+## Usage
+
+```
+tor-automate                 # interactive menu
+tor-automate --pin DE        # (re-)pick the best fixed exit for one country
+tor-automate --status        # table of every node and its pinned exit IP
+tor-automate --auto-heal     # what the cron job runs every 30 minutes
+```
+
+Main menu:
+
+```
+[1] Install Engine & Core Tools        [5] Bulk Add Nodes
+[2] Update System                      [6] View Active Nodes
+[3] Uninstall System                   [7] Edit or Delete Nodes
+[4] Add Location Node (Fixed IP)       [9] Fixed Exit IP Manager
+```
+
+`[9] Fixed Exit IP Manager`:
+
+```
+[1] Re-pin one node          [4] Change settings (fixed / pool, risk, samples)
+[2] Re-pin all nodes         [5] Return a node to rotating mode (unpin)
+[3] Show a country's relay pool
+```
+
+When you add a node the engine prints what it measured and what it pinned:
+
+```
+[*] Sample-giri az 12 exit-e DE ...
+    exit IP           fingerprint   risk  lat    cw       relay
+    84.200.1.5        AAAAAAAAAAAA  0     13ms   30000    CleanExit
+    185.220.100.242   9454F82D47EB  64    11ms   190000   F3Netze
+    31.25.11.143      14FD4C1682DE  92    13ms   220000   MixingExRelay
+[+] IP-e sabet ta'id shod: 84.200.1.5  (CleanExit)
+```
+
+---
+
+## How an exit is chosen
+
+1. **Pool** — Onionoo (`type=relay&country=cc&running=true&flag=Exit`) returns every live exit of
+   the country; `BadExit` relays are dropped, the rest cached for an hour.
+2. **Sample** — the node bootstraps with `ExitNodes {cc}` and *N* (`PROBE_SAMPLES`, default 12)
+   real requests are made, each with a random SOCKS credential so Tor opens a **fresh circuit**
+   every time. Each sample gives an exit IP and a latency.
+3. **Map** — the IP is resolved to its relay fingerprint through the pool (falls back to an
+   Onionoo `search=<ip>` lookup if the geo databases disagree).
+4. **Score** — higher is better:
+
+   ```
+   score = 70 - risk
+           + consensus_weight / 8000        (capped at +25)
+           + 10  if uptime > 72 h
+           +  5  if uptime > 720 h
+           - latency_ms / 25                (500 ms → -20)
+   ```
+
+   `risk` (0…100, lower is better) comes from:
+   - **stopforumspam** `confidence`; a listing that also carries `torexit=1` costs only 30 % of it
+     (every Tor exit is listed somewhere — that is expected), a listing without `torexit` costs 80 %;
+   - `+10` when `frequency > 200`, `+25` for a DNSBL hit (`bl.spamcop.net`), `+5` when no source
+     could be reached.
+5. **Pin** — the winner becomes `ExitNodes $FP` (plus `StrictNodes 1`), and *pool mode* adds the
+   best relays from **different /24s** instead of siblings on one subnet.
+6. **Verify** — three more requests must all return the pinned IP, otherwise the engine warns
+   (`tor-geoipdb` missing is the usual cause).
+
+State is stored in `/etc/tor/t_sin_nodes/state/node_<CC>_<port>.json`, so the pin survives
+restarts, reboots and the cron healer.
+
+### Auto-heal (every 30 min)
+
+For each node: is the process alive → is the exit still the pinned IP → is the pinned relay still
+`Running` in the consensus? Only if the relay is really dead does it re-pin, using the same
+sample → score → pin pipeline (never a random restart).
+
+---
+
+## Settings
+
+`/etc/tor/t_sin_nodes/settings.conf`, or `[9] → [4]`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `PIN_MODE` | `fixed` | `fixed` = one relay, one IP. `pool` = 2–4 relays, IP rotates only among them |
+| `PIN_POOL_SIZE` | `1` | number of pinned relays (forced to ≥ 2 in pool mode) |
+| `PROBE_SAMPLES` | `12` | how many exits are sampled before choosing |
+| `RISK_MAX` | `50` | warning threshold; the best candidate is still pinned if everything is worse |
+| `SOCKS_BIND` | `127.0.0.1` | changed only if the consumer of the SOCKS port is on another host |
+| `MAX_CIRCUIT_DIRTINESS` | `43200` | how long a circuit may be reused |
+
+### A note on `fixed` vs `pool`
+
+A single pinned relay is a **single point of failure**: with `StrictNodes 1` Tor will use *only*
+that relay, so if it disappears the node has no exit at all. The cron healer re-pins within 30
+minutes, and you can also re-pin by hand (`--pin CC`). If you prefer to keep working through a
+relay outage at the cost of a slightly less predictable IP, choose `pool` with 2–3 pins.
+
+---
+
+## Security
+
+- `SocksPort` binds to **127.0.0.1** by default and uses `IsolateSOCKSAuth` so circuits stay
+  isolated per client credential.
+- If the consumer is remote, set `SOCKS_BIND` to the local interface **and** restrict the port with
+  `iptables`/`ufw` to that one IP — the SOCKS port accepts arbitrary credentials by design, so an
+  open port is an open proxy.
+- `ClientUseIPv6 0` is written into every instance so IPv6 cannot escape the tunnel.
+- Old V4.5 data (`pasargad_panel.conf`, core/host JSON dumps) is deleted by
+  `purge_legacy_panel_files` on install/uninstall. Anything V4.5 created **inside the panel**
+  (inbounds, outbounds, routing rules, hosts) must be deleted in the panel UI — the engine no
+  longer talks to any panel.
+
+---
+
+## Tests
+
+No root, no Tor, no network needed:
+
+```bash
+bash tests/run-tests.sh      # 54 unit assertions (torrc, pool, risk, score, state, CLI)
+bash tests/sim-e2e.sh        # 25 end-to-end assertions with a simulated tor/curl/sudo
+```
+
+`tests/sim/bin` contains fake `tor`, `curl`, `sudo`, `pgrep` and `pkill`; the simulation models
+“new circuit = new exit” so the whole pin → verify → relay-dies → re-pin chain is exercised.
+
+---
+
+## Support
+
+Telegram: https://t.me/tor_automate
+
+### Donate
+USDT (BEP20): `0xB637Be81e7ED32738A850bA6774466FC430E8eAA`
+Tron (TRC20): `TX1eFkxRNrjJabHpCJLQJuaWoXHmAgitcX`
+
+## License
+
+MIT
