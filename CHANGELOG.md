@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.0.3] — 2026-12-21
+
+### Fixed
+- `install.sh` default `REPO` pointed at the old upstream
+  (`petrovveaceslav43-pixel/tor-automate`), so `bash install.sh` printed the V5.0 banner but
+  downloaded the V4.5 script. Default is now this repo
+  (`farzadqavidel/multi-location`); `REPO=` still overrides it for forks.
+
 ## [5.0.2] — 2026-12-20
 
 ### Added

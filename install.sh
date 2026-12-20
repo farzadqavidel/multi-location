@@ -3,7 +3,7 @@
 # REPO=<raw-url-base> bash install.sh   # baraye fork-e khodetan
 
 CYAN='\033[1;36m'; GREEN='\033[1;32m'; RED='\033[1;31m'; NC='\033[0m'
-REPO="${REPO:-https://raw.githubusercontent.com/petrovveaceslav43-pixel/tor-automate/main}"
+REPO="${REPO:-https://raw.githubusercontent.com/farzadqavidel/multi-location/main}"
 
 print_status() { echo -e "${CYAN}[*]${NC} $1"; }
 
