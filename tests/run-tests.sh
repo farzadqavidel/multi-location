@@ -168,9 +168,26 @@ PORTS=$(for i in "${ORDER[@]}"; do IFS=':' read -r _ _ p <<< "${NODES[$i]}"; ech
 assert_eq "$PORTS" "50" "port-ha yekta hastand"
 assert_eq "$(for i in "${ORDER[@]}"; do IFS=':' read -r c _ _ <<< "${NODES[$i]}"; echo -n "${c} "; done | wc -w)" "50" "har node code-e keshvar darad"
 
+echo "── 8b. doctor: hokm-e vaziyat-e exit ─────────────────────────────────"
+assert_eq "$(classify_exit_state '$FP1' '1.1.1.1' '1.1.1.1')" "FIXED" "pin + yek IP + match state = FIXED"
+assert_eq "$(classify_exit_state '$FP1' '' '1.1.1.1')" "FIXED" "pin + yek IP bedoone state = FIXED"
+assert_eq "$(classify_exit_state '{sg}' '1.1.1.1' '1.1.1.1 2.2.2.2')" "CHURNING" "bi-pin = CHURNING"
+assert_eq "$(classify_exit_state '{sg}' '1.1.1.1' '1.1.1.1')" "CHURNING" "bi-pin hatta ba yek IP = CHURNING"
+assert_eq "$(classify_exit_state '$FP1' '1.1.1.1' '1.1.1.1 2.2.2.2')" "MISMATCH" "pin + chand IP = MISMATCH"
+assert_eq "$(classify_exit_state '$FP1' '9.9.9.9' '1.1.1.1')" "MISMATCH" "pin + IP-e digar az state = MISMATCH"
+assert_eq "$(classify_exit_state '$FP1' '1.1.1.1' '')" "BROKEN" "bedoone javab = BROKEN"
+assert_eq "$(classify_exit_state '{sg}' '' '  ')" "BROKEN" "fasele-ha = BROKEN"
+
+printf '%s\n' "7.7.7.7 10" "7.7.7.7 12" "8.8.8.8 15" > "$TMP/seq4"
+probe_through() { probe_script "$TMP/seq4"; }
+assert_eq "$(distinct_probes 9080 3)" "7.7.7.7 8.8.8.8" "distinct_probes IP-haye yekta midahad"
+
 echo "── 9. CLI ─────────────────────────────────────────────────────────────"
+VERIF=$(bash "$ROOT/tor-automate.sh" --verify SG 2>&1)
+assert_contains "$VERIF" "root" "--verify bedoone root error-e vazeh midahad"
 HELP=$(bash "$ROOT/tor-automate.sh" --help)
 assert_contains "$HELP" "--pin" "--help kar mikonad"
+assert_contains "$HELP" "--doctor" "--help doctor ra neshan midahad"
 STATUS=$(BASE_DIR="$TMP/etc" bash "$ROOT/tor-automate.sh" --status 2>&1)
 assert_contains "$STATUS" "Fixed IP" "--status jadval midahad"
 HEAL=$( TA_BASE_DIR="$TMP/etc" TA_DATA_DIR="$TMP/data" TA_STATE_DIR="$TMP/etc/state" bash "$ROOT/tor-automate.sh" --auto-heal 2>&1 )

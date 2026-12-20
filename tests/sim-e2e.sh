@@ -104,7 +104,28 @@ assert_contains "$(cat "$CONF")" 'ExitNodes {de}' "torrc be {de} bargasht"
 [ -f "$(node_state DE 9080)" ] && bad_case "state-e pin hazf shod" "exists" "removed" || ok_case "state-e pin hazf shod"
 
 echo
+echo "── E2E 7: doctor — hamin moshkel-e check-host/ipleak ──────────────────"
+# node-e bi-pin (mesl-e V4.5): bayad CHURNING bashad va chand IP bedahad
+write_torrc DE 9080 "ExitNodes {de}"
+start_node DE 9080
+wait_socks 9080 20 > /dev/null
+DOC1=$(cmd_doctor 2>&1)
+assert_contains "$DOC1" "CHURNING" "node-e bi-pin = CHURNING (IP tab-e circuit avaz mishavad)"
+M1=$(distinct_probes 9080 6)
+COUNT1=$(tr ' ' '\n' <<< "$M1" | grep -c .)
+if [ "$COUNT1" -ge 2 ]; then ok_case "doctor chand IP-e motafavet did ($COUNT1)"; else bad_case "doctor chand IP did" "$M1" ">=2 IP"; fi
+assert_contains "$DOC1" "F3Netze" "esm-e relay-e har IP neshan dade mishavad"
+
+# ba'd az pin: bayad FIXED bashad
+pin_node DE Germany 9080 > /dev/null 2>&1
+DOC2=$(cmd_doctor 2>&1)
+assert_contains "$DOC2" "FIXED" "ba'd az pin = FIXED"
+M2=$(distinct_probes 9080 6)
+assert_eq "$(tr ' ' '\n' <<< "$M2" | grep -c .)" "1" "doctor ham faghat yek IP mibinad"
+V=$(cmd_verify DE 2>&1)
+assert_contains "$V" "FIXED" "--verify ham FIXED midahad"
 printf '══════════════════════════════════════════════════════════════════════\n'
 printf '  E2E PASS: \033[1;32m%d\033[0m   FAIL: \033[1;31m%d\033[0m\n' "$PASS" "$FAIL"
+
 printf '══════════════════════════════════════════════════════════════════════\n'
 [ "$FAIL" -eq 0 ] || exit 1

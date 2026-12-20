@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.0.1] — 2026-12-20
+
+### Added
+- `--doctor`: per node verdict `FIXED` / `CHURNING` / `MISMATCH` / `BROKEN` from five fresh
+  requests plus the torrc and the stored pin, with the relay name and AS of every observed IP.
+- `--verify <CC>`: one node, five requests, exit code 1 unless the exit is really pinned.
+- `classify_exit_state()` as a pure helper (unit tested) so the verdict logic is not guesswork.
+- README section explaining “check-host shows 23.111.15.127, ipleak shows 139.99.8.57” — both
+  were real Singapore exits, the node was simply still unpinned — and the WebRTC row that is not
+  Tor at all.
+- Tests: 67 unit assertions and 31 simulated end-to-end assertions (doctor included).
+
 ## [5.0.0] — 2026-12-20
 
 ### Removed

@@ -60,10 +60,25 @@ fi
 # --- Onionoo ---
 if [[ "$url" == *onionoo* ]]; then
     if [[ "$url" == *search=* ]]; then
-        fp=$(sed -n 's/.*search=\([A-F0-9a-f]*\).*/\1/p' <<< "$url")
+        q=${url##*search=}; q=${q%%&*}
+        if [[ "$q" == *.* ]]; then
+            # search=IP
+            row=$(awk -F'\t' -v ip="$q" '$0 !~ /^#/ && $1 == ip {print; exit}' "$SIM/pool.tsv")
+            if [ -n "$row" ]; then
+                fp=$(cut -f2 <<< "$row"); nick=$(cut -f3 <<< "$row"); cc=$(cut -f4 <<< "$row")
+                running=true; [ -f "$SIM/dead/$fp" ] && running=false
+                emit "{\"relays\":[{\"fingerprint\":\"$fp\",\"running\":$running,\"nickname\":\"$nick\",\"country\":\"${cc,,}\",\"as_name\":\"AS-TEST\",\"flags\":[\"Running\",\"Exit\"]}]}"
+            else
+                emit '{"relays":[]}'
+            fi
+            exit 0
+        fi
+        fp=$q
         if grep -q "	$fp	" "$SIM/pool.tsv"; then
             running=true; [ -f "$SIM/dead/$fp" ] && running=false
-            emit "{\"relays\":[{\"fingerprint\":\"$fp\",\"running\":$running,\"flags\":[\"Running\",\"Exit\"]}]}"
+            row=$(awk -F'\t' -v fp="$fp" '$0 !~ /^#/ && $2 == fp {print $3"\t"$4}' "$SIM/pool.tsv")
+            nick=${row%%	*}; cc=${row##*	}
+            emit "{\"relays\":[{\"fingerprint\":\"$fp\",\"running\":$running,\"nickname\":\"$nick\",\"country\":\"${cc,,}\",\"as_name\":\"AS-TEST\",\"flags\":[\"Running\",\"Exit\"]}]}"
         else
             emit '{"relays":[]}'
         fi

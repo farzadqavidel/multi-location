@@ -62,6 +62,8 @@ tor-automate                 # interactive menu
 tor-automate --pin DE        # (re-)pick the best fixed exit for one country
 tor-automate --status        # table of every node and its pinned exit IP
 tor-automate --auto-heal     # what the cron job runs every 30 minutes
+tor-automate --doctor        # are my nodes really fixed? (FIXED / CHURNING / MISMATCH / BROKEN)
+tor-automate --verify SG     # 5 fresh requests through one node, must all return one IP
 ```
 
 Main menu:
@@ -182,6 +184,60 @@ bash tests/sim-e2e.sh        # 25 end-to-end assertions with a simulated tor/cur
 
 `tests/sim/bin` contains fake `tor`, `curl`, `sudo`, `pgrep` and `pkill`; the simulation models
 “new circuit = new exit” so the whole pin → verify → relay-dies → re-pin chain is exercised.
+
+---
+
+## “check-host says one IP, ipleak says another” — why
+
+That is the **same symptom** as before, and it means the node you are browsing through is still
+unpinned (`ExitNodes {sg}`). Two different **Singapore** exits are perfectly normal for one
+unpinned node:
+
+| Where you looked | IP | What it actually is |
+|---|---|---|
+| engine table (`last_ip.txt`) | `23.111.15.127` | Tor relay `FEEDMESEYMOUR`, AS Leaseweb Singapore |
+| check-host.net | `139.99.8.57` | Tor relay `DirtyMoney`, AS OVH Singapore |
+| ipleak “WebRTC” row | e.g. `211.218.49.240` | **not Tor at all** (Korea Telecom) — a local WebRTC/DTLS leak from the app |
+
+Both addresses are real Singapore Tor exits. Without a fingerprint pin Tor is free to use
+**several circuits at the same time**, so different destinations (check-host, ipleak, Google, …)
+can leave through different relays at the very same moment — and it also changes over time.
+
+Fix and prove it on the server:
+
+```bash
+sudo tor-automate --doctor          # per node: FIXED / CHURNING / MISMATCH / BROKEN
+sudo tor-automate --pin SG          # pin the best SG exit
+sudo tor-automate --verify SG       # 5 fresh requests must all return one IP
+```
+
+```
+CC   port   torrc              pinned/state IP   measured (unique)          verdict
+SG   9088   ExitNodes {sg}     23.111.15.127     23.111.15.127 139.99.8.57  CHURNING
+```
+
+After `--pin SG` the same command must report `FIXED`; then check-host **and** ipleak both show
+the pinned IP. If it still says `MISMATCH`, the usual causes are a missing `tor-geoipdb`, two
+instances fighting for the same port (`ss -tlnp | grep 9088`), or a relay that just left the
+consensus (run `--pin SG` again).
+
+### Can the IP of a config be *any* IP?
+
+No — the IP your client shows is the **exit** of the chain. For a Tor node you cannot choose an
+arbitrary address; you can only pin **one of that country's real exits**, which is what
+`--pin` does. Two honest caveats:
+
+* Tor exits are shared by thousands of users, so some sites (Cloudflare, Google, Reddit) may block
+  or CAPTCHA them no matter how clean the relay is. The scoring prefers relays with low
+  stopforumspam/DNSBL risk, but it cannot make a Tor exit look like a residential IP.
+* If you need an IP that websites trust completely, a Tor exit is the wrong tool — use a real
+  residential/datacenter proxy (`--provider manual`-style setups) for that country instead.
+
+### WebRTC / IPv6 leaks are not the exit
+
+A row like `WebRTC: 211.218.49.240` comes from the browser talking DTLS **locally**, not through
+the tunnel. Disable WebRTC in the client (or use a client that never enables it) — pinning cannot
+fix it. `ClientUseIPv6 0` is already written into every torrc so IPv6 cannot escape the tunnel.
 
 ---
 

@@ -1021,6 +1021,119 @@ exit_manager() {
     done
 }
 
+# ================= DIAGNOSTICS (doctor / verify) =================
+distinct_probes() {
+    local port=$1 n=${2:-5} out="" i r
+    for i in $(seq 1 "$n"); do
+        r=$(probe_through "$port" 2>/dev/null) || continue
+        out+=" ${r% *}"
+    done
+    tr ' ' '\n' <<< "$out" | grep . | sort -u | paste -sd' ' -
+}
+
+relay_info() {
+    local ip=$1 json
+    json=$(curl -fsS --max-time 20 "${ONIONOO}?type=relay&search=${ip}&fields=nickname,fingerprint,country,as_name" 2>/dev/null) || { echo "?"; return; }
+    jq -r '(.relays // [])[0] | if . == null then "?" else "\(.nickname) [\(.country // "?")] \(.as_name // "?")" end' <<< "$json" 2>/dev/null || echo "?"
+}
+
+# hokm-e nahayi-e yek node:
+#   $1 = khatt-e ExitNodes az torrc   $2 = exit_ip-e zakhire shode   $3 = IP-ha-ye moshahede shode
+# BROKEN   : hich javabi nist
+# FIXED    : pin shode, yek IP, va hamoon IP-e zakhire shode
+# MISMATCH : pin shode vali IP avaz mishavad ya ba state nemikhanad
+# CHURNING : pin nashode (ExitNodes {cc}) -> IP tab-e har circuit avaz mishavad
+classify_exit_state() {
+    local line=$1 state_ip=$2 measured=$3 count
+    [ -z "${measured// /}" ] && { echo BROKEN; return; }
+    count=$(tr ' ' '\n' <<< "$measured" | grep -c .)
+    if [[ "$line" == *'$'* ]]; then
+        if [ "$count" -eq 1 ] && { [ -z "$state_ip" ] || [ "$measured" = "$state_ip" ]; }; then
+            echo FIXED
+        else
+            echo MISMATCH
+        fi
+    else
+        echo CHURNING
+    fi
+}
+
+cmd_verify() {
+    local cc=${1:-}
+    [ -z "$cc" ] && { err "Estefade: tor-automate --verify SG"; return 1; }
+    local idx code name port found=0
+    for idx in "${ORDER[@]}"; do
+        IFS=':' read -r code name port <<< "${NODES[$idx]}"
+        [ "${code,,}" = "${cc,,}" ] && { found=1; break; }
+    done
+    [ "$found" -eq 0 ] && { err "Keshvar-e $cc poshtibani nemishavad."; return 1; }
+    local conf; conf=$(node_conf "$code" "$port")
+    [ -f "$conf" ] || { err "$code nasb nist."; return 1; }
+
+    local line state_ip measured verdict
+    line=$(awk '/^ExitNodes/ {print $2; exit}' "$conf")
+    state_ip=$(state_get "$code" "$port" exit_ip)
+    log "5 darkhast az tarigh-e port ${port} ..."
+    measured=$(distinct_probes "$port" 5)
+    verdict=$(classify_exit_state "$line" "$state_ip" "$measured")
+
+    echo ""
+    echo -e "  ${WHITE}${code} - ${name}${NC}  port ${port}"
+    echo -e "  torrc      : ExitNodes ${line}"
+    echo -e "  state      : ${state_ip:-(nadarad)}"
+    echo -e "  measured   : ${measured:-(hich javabi)}"
+    case "$verdict" in
+        FIXED)    ok "verdict: FIXED — hame-ye darkhast-ha hamoon IP ra dadand" ;;
+        CHURNING) warn "verdict: CHURNING — node pin NASHODE; IP tab-e har circuit avaz mishavad."
+                  warn "         rah-e hal: sudo tor-automate --pin ${code}" ;;
+        MISMATCH) warn "verdict: MISMATCH — pin set shode vali IP avaz mishavad."
+                  warn "         dalil-ha: tor-geoipdb nasb nist / do instance rooye hamoon port / relay-e pin shode daghal shode"
+                  warn "         check: apt-get install -y tor-geoipdb ; ss -tlnp | grep ${port}" ;;
+        BROKEN)   err "verdict: BROKEN — port javab nemidahad; log: $(node_datadir "$code" "$port")/notices.log" ;;
+    esac
+    [ "$verdict" = "FIXED" ] || return 1
+    return 0
+}
+
+cmd_doctor() {
+    local idx code name port conf line state_ip measured verdict any=0
+    echo -e "${CYAN}=== DOCTOR ===${NC}  (5 darkhast baraye har node)
+"
+    printf " %-4s %-6s %-14s %-16s %-34s %s\n" "CC" "port" "torrc" "pinned/state IP" "measured (unique)" "verdict"
+    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────────────────────${NC}"
+    for idx in "${ORDER[@]}"; do
+        IFS=':' read -r code name port <<< "${NODES[$idx]}"
+        conf=$(node_conf "$code" "$port")
+        [ -f "$conf" ] || continue
+        any=1
+        line=$(awk '/^ExitNodes/ {print $2; exit}' "$conf")
+        state_ip=$(state_get "$code" "$port" exit_ip)
+        measured=$(distinct_probes "$port" 5)
+        verdict=$(classify_exit_state "$line" "$state_ip" "$measured")
+        printf " %-4s %-6s ExitNodes %-6s %-16s %-34s %s\n"             "$code" "$port" "$line" "${state_ip:-—}" "${measured:-—}" "$verdict"
+    done
+    [ "$any" -eq 0 ] && { err "hich node-i nasb nist."; return 1; }
+    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────────────────────${NC}"
+
+    # joz'iyat-e IP-ha (aya vaghean Tor exit hastand?)
+    for idx in "${ORDER[@]}"; do
+        IFS=':' read -r code name port <<< "${NODES[$idx]}"
+        conf=$(node_conf "$code" "$port")
+        [ -f "$conf" ] || continue
+        measured=$(distinct_probes "$port" 3)
+        [ -z "$measured" ] && continue
+        echo ""
+        echo -e "  ${WHITE}${code}:${NC}"
+        local ip
+        for ip in $measured; do
+            echo -e "    ${ip} → $(relay_info "$ip")"
+        done
+    done
+    echo ""
+    warn "CHURNING = node pin nashode (ExitNodes {cc}); baraye IP-e sabet: tor-automate --pin <CC>"
+    return 0
+}
+
 # ================= MAIN =================
 main() {
     case "${1:-}" in
@@ -1038,6 +1151,12 @@ main() {
             check_root
             pin_node "$code" "$name" "$port"
             exit $? ;;
+        --verify)
+            check_root; load_settings
+            cmd_verify "${2:-}"; exit $? ;;
+        --doctor)
+            check_root; load_settings
+            draw_header; cmd_doctor; exit $? ;;
         --status)
             load_settings; draw_header; show_pins; exit 0 ;;
         --help|-h)
@@ -1046,6 +1165,8 @@ tor-automate V5.0 (fixed exits)
   tor-automate                # menu
   tor-automate --pin DE       # pin-e jadid baraye yek keshvar
   tor-automate --status       # IP-haye sabet-e hame-ye node-ha
+  tor-automate --verify SG    # aya IP-e in node vaghean sabet ast? (5 darkhast)
+  tor-automate --doctor       # barrasi-e hame-ye node-ha: FIXED / CHURNING / MISMATCH / BROKEN
   tor-automate --auto-heal    # baraye cron
 EOF
             exit 0 ;;
