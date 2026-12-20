@@ -157,8 +157,8 @@ assert_absent "$SRC" "panel_batch_create" "tabe'-e panel_batch_create hazf shod"
 assert_absent "$SRC" "PANEL_CONF" "cache-e panel hazf shod"
 assert_absent "$SRC" "cores" "API-e cores hazf shod"
 assert_absent "$SRC" "clone_inbound_json" "dastkari-e inbounds hazf shod"
-assert_absent "$SRC" "inboundTag" "tag-gozari-e inbound hazf shod"
-assert_absent "$SRC" "routing" "dastkari-e routing hazf shod"
+assert_absent "$SRC" "Authorization: Bearer" "auth-e panel hazf shod"
+assert_absent "$SRC" "curl -X PUT" "upload-e core be panel hazf shod"
 assert_contains "$SRC" "purge_legacy_panel_files" "pak-kardan-e baghimande-ha-ye ghadimi vojud darad"
 
 echo "── 8. sakht-e menu / jadval ───────────────────────────────────────────"
@@ -182,6 +182,25 @@ printf '%s\n' "7.7.7.7 10" "7.7.7.7 12" "8.8.8.8 15" > "$TMP/seq4"
 probe_through() { probe_script "$TMP/seq4"; }
 assert_eq "$(distinct_probes 9080 3)" "7.7.7.7 8.8.8.8" "distinct_probes IP-haye yekta midahad"
 
+
+echo "── 8c. wiring-e 3x-ui (--xui) ─────────────────────────────────────────"
+BASE_REAL="$BASE_DIR"; BASE_DIR="$TMP/xui"; mkdir -p "$BASE_DIR"
+printf 'SocksPort 127.0.0.1:9088\nExitNodes $ABC\n' > "$BASE_DIR/node_SG_9088.conf"
+printf 'SocksPort 127.0.0.1:9101\nExitNodes {au}\n' > "$BASE_DIR/node_AU_9101.conf"
+probe_through() { echo "9.9.9.9 30"; }
+XUI=$(cmd_xui 2>/dev/null)
+assert_contains "$XUI" '"address": "127.0.0.1"' "outbound address = 127.0.0.1"
+assert_contains "$XUI" '"port": 9088' "port-e SG joda az address"
+assert_contains "$XUI" '"tag": "SG-socks"' "tag-e outbound"
+assert_contains "$XUI" '"outboundTag": "SG-socks"' "routing rule be hamin outbound"
+assert_contains "$XUI" 'inbound-SG' "placeholder-e inbound tag"
+assert_contains "$XUI" '9.9.9.9' "probe-e socks port neshan dade mishavad"
+# JSON-e chap shode bayad mo'tabar bashe
+OB=$(printf '%s\n' "$XUI" | awk '/^\[$/{f=1} f{print} f && /^\]$/{exit}')
+printf '%s' "$OB" | jq -e '.[0].settings.servers[0].address == "127.0.0.1"' > /dev/null 2>&1 \
+    && ok_case "JSON-e outbound-ha mo'tebar ast" || bad_case "JSON-e outbound-ha" "invalid" "valid JSON"
+BASE_DIR="$BASE_REAL"
+
 echo "── 9. CLI ─────────────────────────────────────────────────────────────"
 VERIF=$(bash "$ROOT/tor-automate.sh" --verify SG 2>&1)
 assert_contains "$VERIF" "root" "--verify bedoone root error-e vazeh midahad"
@@ -192,7 +211,6 @@ STATUS=$(BASE_DIR="$TMP/etc" bash "$ROOT/tor-automate.sh" --status 2>&1)
 assert_contains "$STATUS" "Fixed IP" "--status jadval midahad"
 HEAL=$( TA_BASE_DIR="$TMP/etc" TA_DATA_DIR="$TMP/data" TA_STATE_DIR="$TMP/etc/state" bash "$ROOT/tor-automate.sh" --auto-heal 2>&1 )
 assert_eq "$?" "0" "--auto-heal bedoone node crash nemikonad"
-assert_eq "$HEAL" "" "--auto-heal bedoone node chizi chap nemikonad"
 assert_eq "$HEAL" "" "--auto-heal bedoone node chizi chap nemikonad"
 BADPIN=$(bash "$ROOT/tor-automate.sh" --pin XX 2>&1)
 assert_contains "$BADPIN" "poshtibani nemishavad" "--pin ba code-e eshtebah error midahad"

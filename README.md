@@ -64,6 +64,7 @@ tor-automate --status        # table of every node and its pinned exit IP
 tor-automate --auto-heal     # what the cron job runs every 30 minutes
 tor-automate --doctor        # are my nodes really fixed? (FIXED / CHURNING / MISMATCH / BROKEN)
 tor-automate --verify SG     # 5 fresh requests through one node, must all return one IP
+tor-automate --xui           # ready-to-paste 3x-ui outbounds + routing rules
 ```
 
 Main menu:
@@ -184,6 +185,39 @@ bash tests/sim-e2e.sh        # 25 end-to-end assertions with a simulated tor/cur
 
 `tests/sim/bin` contains fake `tor`, `curl`, `sudo`, `pgrep` and `pkill`; the simulation models
 “new circuit = new exit” so the whole pin → verify → relay-dies → re-pin chain is exercised.
+
+### Wiring the nodes into 3x-ui / Xray by hand
+
+The engine does not touch any panel, so the last step is manual — and it is the step where the
+address and the port get mixed up. `--xui` prints exactly what to paste:
+
+```bash
+sudo tor-automate --xui
+```
+
+```
+ CC   port   outbound tag     inbound tag (replace)  socks port
+ SG   9088   SG-socks         inbound-SG             23.111.15.127 (312ms)
+```
+
+```json
+[ {"tag":"SG-socks","protocol":"socks",
+   "settings":{"servers":[{"address":"127.0.0.1","port":9088}]}} ]
+```
+
+```json
+[ {"type":"field","inboundTag":["inbound-SG"],"outboundTag":"SG-socks"} ]
+```
+
+Rules of thumb:
+
+1. `address` is exactly `127.0.0.1`; the port goes into its **own** field (`9088`, never
+   `127.0.0.19088`).
+2. `inboundTag` must be the real tag of that inbound — the generator uses `inbound-<CC>` as a
+   placeholder.
+3. Xray must run on the **same host** as Tor. If it does not, change `SOCKS_BIND` and restrict the
+   port in the firewall — a SOCKS port accepts any credentials, so an open one is an open proxy.
+4. After `--pin <CC>`, reconnect the client (or restart Xray) so it stops reusing the old circuit.
 
 ---
 

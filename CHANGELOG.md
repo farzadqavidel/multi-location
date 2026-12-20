@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.0.2] — 2026-12-20
+
+### Added
+- `--xui`: prints the socks outbound JSON and the routing rules JSON for every installed node,
+  plus the live exit IP of each SOCKS port, so manual 3x-ui/PasarGuard wiring cannot mix the
+  address and the port (`127.0.0.1` + `9088`, not `127.0.0.19088`). The output is valid JSON
+  (asserted in the tests).
+
 ## [5.0.1] — 2026-12-20
 
 ### Added

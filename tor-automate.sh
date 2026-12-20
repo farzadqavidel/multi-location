@@ -1134,6 +1134,48 @@ cmd_doctor() {
     return 0
 }
 
+# ================= XRAY / 3X-UI WIRING HELP =================
+# Bakhsh-e panel-e khodkar hazf shode, vali in dastoor JSON-e amade midahad ta
+# dastan dar 3x-ui/PasarGuard chan-chizi eshtebah nasb nashe: har node = yek
+# socks outbound rooye 127.0.0.1:PORT + yek routing rule az inbound-e khodesh.
+cmd_xui() {
+    local idx code name port probe pinfo tag rows="" any=0
+    local -a list=()
+    echo -e "${CYAN}=== Xray / 3x-ui wiring ===${NC}\n"
+    printf " %-4s %-6s %-16s %-22s %s\n" "CC" "port" "outbound tag" "inbound tag (replace)" "socks port"
+    echo -e "${BLUE}──────────────────────────────────────────────────────────────────────────────${NC}"
+    for idx in "${ORDER[@]}"; do
+        IFS=':' read -r code name port <<< "${NODES[$idx]}"
+        [ -f "$(node_conf "$code" "$port")" ] || continue
+        any=1
+        tag="${code}-socks"
+        probe=$(probe_through "$port" 2>/dev/null) && pinfo="${probe% *} (${probe#* }ms)" || pinfo="NO ANSWER"
+        printf " %-4s %-6s %-16s %-22s %s\n" "$code" "$port" "$tag" "inbound-${code}" "$pinfo"
+        list+=("${code} ${port}")
+    done
+    [ "$any" -eq 0 ] && { err "hich node-i nasb nist."; return 1; }
+    echo -e "${BLUE}──────────────────────────────────────────────────────────────────────────────${NC}\n"
+
+    rows=$(printf '%s\n' "${list[@]}")
+    echo -e "${YELLOW}--- OUTBOUNDS${NC} (3x-ui → Outbounds → JSON / ya yek-yek add konid) ${YELLOW}---${NC}"
+    printf '%s\n' "$rows" | jq -R -s '
+        split("\n") | map(select(length > 0) | split(" "))
+        | map({tag: (.[0] + "-socks"), protocol: "socks",
+               settings: {servers: [{address: "127.0.0.1", port: (.[1] | tonumber)}]}})'
+    echo ""
+    echo -e "${YELLOW}--- ROUTING RULES${NC} (3x-ui → Routing) ${YELLOW}---${NC}"
+    printf '%s\n' "$rows" | jq -R -s '
+        split("\n") | map(select(length > 0) | split(" "))
+        | map({type: "field", inboundTag: ["inbound-" + .[0]], outboundTag: (.[0] + "-socks")})'
+    echo ""
+    echo -e "${CYAN}Nokte-ha:${NC}"
+    echo "  1) Address bayad daghighan 127.0.0.1 bashe va port joda (9088, na 127.0.0.19088)."
+    echo "  2) inboundTag ra ba tag-e vaghe'i-e inbound-e khodetan avaz konid (inbound-SG → tag-e shoma)."
+    echo "  3) Xray bayad rooye HAMIN server bashe, varna SOCKS_BIND ra avaz konid va port ra mahdud."
+    echo "  4) Bad az --pin <CC> dar har keshvar, client ra reconnect konid."
+    return 0
+}
+
 # ================= MAIN =================
 main() {
     case "${1:-}" in
@@ -1157,6 +1199,9 @@ main() {
         --doctor)
             check_root; load_settings
             draw_header; cmd_doctor; exit $? ;;
+        --xui)
+            check_root; load_settings
+            draw_header; cmd_xui; exit $? ;;
         --status)
             load_settings; draw_header; show_pins; exit 0 ;;
         --help|-h)
@@ -1167,6 +1212,7 @@ tor-automate V5.0 (fixed exits)
   tor-automate --status       # IP-haye sabet-e hame-ye node-ha
   tor-automate --verify SG    # aya IP-e in node vaghean sabet ast? (5 darkhast)
   tor-automate --doctor       # barrasi-e hame-ye node-ha: FIXED / CHURNING / MISMATCH / BROKEN
+  tor-automate --xui          # JSON-e amade-ye outbound + routing baraye 3x-ui
   tor-automate --auto-heal    # baraye cron
 EOF
             exit 0 ;;
