@@ -969,6 +969,8 @@ exit_settings() {
                [[ "$rl" =~ ^[0-9]+$ ]] && RISK_MAX="$rl"
                read -r -p "Samples [$PROBE_SAMPLES]: " sm
                [[ "$sm" =~ ^[0-9]+$ ]] && PROBE_SAMPLES="$sm"
+               read -r -p "Circuit age (s) [$MAX_CIRCUIT_DIRTINESS]: " ca
+               [[ "$ca" =~ ^[0-9]+$ ]] && MAX_CIRCUIT_DIRTINESS="$ca"
                save_settings; ok "sabt shod" ;;
             0) return ;;
         esac

@@ -148,7 +148,7 @@ sample → score → pin pipeline (never a random restart).
 | `PROBE_SAMPLES` | `12` | how many exits are sampled before choosing |
 | `RISK_MAX` | `50` | warning threshold; the best candidate is still pinned if everything is worse |
 | `SOCKS_BIND` | `127.0.0.1` | changed only if the consumer of the SOCKS port is on another host |
-| `MAX_CIRCUIT_DIRTINESS` | `43200` | how long a circuit may be reused |
+| `MAX_CIRCUIT_DIRTINESS` | `1800` | how long a circuit may be reused; with a pinned exit a shorter value lets Tor find a faster path to the same relay (IP stays fixed) |
 
 ### A note on `fixed` vs `pool`
 

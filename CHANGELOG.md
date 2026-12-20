@@ -1,5 +1,14 @@
 # Changelog
 
+## [5.0.4] — 2026-12-21
+
+### Changed
+- Speed tuning: latency now weighs `latency_ms / 10` (was `/25`) in `score_exit`, so a fast
+  exit beats a slightly cleaner but slow one; `MAX_CIRCUIT_DIRTINESS` default is now `1800`
+  (was `43200`) — with a pinned exit, shorter-lived circuits let Tor find a faster path to the
+  same relay while the IP stays fixed.
+- Fixed Exit Settings menu (option 4 → 3) can now also edit the circuit age.
+
 ## [5.0.3] — 2026-12-21
 
 ### Fixed
