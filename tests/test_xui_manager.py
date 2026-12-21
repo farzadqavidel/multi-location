@@ -193,6 +193,94 @@ class Tests(unittest.TestCase):
             panel.opener=Opener(status)
             with self.assertRaises(ns['PanelError']) as err: panel.call('inbounds/list')
             self.assertIn(expected,str(err.exception))
+    def test_first_connect_saves_private_credentials_then_reuses_without_prompt(self):
+        token='synthetic-secret-token'
+        with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
+             patch.dict(ns, {'Panel':lambda *_:self.panel,'check_cert':lambda *_:('/cert','/key'),'read_secret':lambda *_:token}), \
+             patch.object(builtins,'input',side_effect=['https://panel.example/test','0']), \
+             redirect_stdout(io.StringIO()) as out:
+            ns['main']()
+        cred=Path(self.root)/'private'/'xui-credentials.json'
+        self.assertEqual(json.loads(cred.read_text())['token'],token)
+        self.assertEqual(cred.stat().st_mode & 0o777,0o600)
+        self.assertEqual(cred.parent.stat().st_mode & 0o777,0o700)
+        self.assertNotIn(token,out.getvalue())
+        seen=[]
+        def factory(url,secret):
+            seen.append((url,secret)); return self.panel
+        def no_secret(*_): raise AssertionError('should not ask for token again')
+        with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
+             patch.dict(ns, {'Panel':factory,'check_cert':lambda *_:('/cert','/key'),'read_secret':no_secret}), \
+             patch.object(builtins,'input',side_effect=['0']), \
+             redirect_stdout(io.StringIO()) as again:
+            ns['main']()
+        self.assertEqual(seen,[('https://panel.example/test',token)])
+        self.assertNotIn(token,again.getvalue())
+        self.assertIn('zakhire shode estefade',again.getvalue())
+    def test_failed_first_login_does_not_save_secret(self):
+        class BadPanel(FakePanel):
+            def inbounds(self): raise ns['PanelError']('invalid token')
+        with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
+             patch.dict(ns, {'Panel':lambda *_:BadPanel(),'read_secret':lambda *_:'bad-secret'}), \
+             patch.object(builtins,'input',side_effect=['https://panel.example/test','0']), \
+             redirect_stdout(io.StringIO()) as out:
+            ns['main']()
+        self.assertFalse((Path(self.root)/'private'/'xui-credentials.json').exists())
+        self.assertNotIn('bad-secret',out.getvalue())
+    def test_saved_login_failure_can_replace_without_deleting_first(self):
+        ns['save_credentials'](self.root,'https://panel.example/test','old-token')
+        class BadPanel(FakePanel):
+            def inbounds(self): raise ns['PanelError']('token rejected')
+        def factory(url,token): return BadPanel() if token=='old-token' else self.panel
+        with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
+             patch.dict(ns, {'Panel':factory,'check_cert':lambda *_:('/cert','/key'),'read_secret':lambda *_:'new-token'}), \
+             patch.object(builtins,'input',side_effect=['2','https://panel.example/test','0']), \
+             redirect_stdout(io.StringIO()):
+            ns['main']()
+        self.assertEqual(ns['load_credentials'](self.root)['token'],'new-token')
+    def test_change_login_and_delete_do_not_touch_managed_nodes(self):
+        ns['save_credentials'](self.root,'https://panel.example/test','old-token')
+        statepath=Path(self.root)/'xui-managed.json'
+        state={'panel':'https://panel.example/test','countries':{'US':{'id':42}}}
+        statepath.write_text(json.dumps(state))
+        with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
+             patch.dict(ns, {'Panel':lambda *_:self.panel,'check_cert':lambda *_:('/cert','/key'),'read_secret':lambda *_:'new-token'}), \
+             patch.object(builtins,'input',side_effect=['6','https://panel.example/test','7','DELETE']), \
+             redirect_stdout(io.StringIO()):
+            ns['main']()
+        self.assertIsNone(ns['load_credentials'](self.root))
+        self.assertEqual(json.loads(statepath.read_text()),state)
+    def test_invalid_new_token_never_overwrites_existing_login(self):
+        ns['save_credentials'](self.root,'https://panel.example/test','old-token')
+        class BadPanel(FakePanel):
+            def inbounds(self): raise ns['PanelError']('rejected')
+        with patch.dict(ns, {'Panel':lambda *_:BadPanel(),'read_secret':lambda *_:'bad-token'}), \
+             patch.object(builtins,'input',side_effect=['https://panel.example/test','0']), \
+             redirect_stdout(io.StringIO()):
+            self.assertIsNone(ns['connect_panel'](self.root,self.path,force_new=True))
+        self.assertEqual(ns['load_credentials'](self.root)['token'],'old-token')
+    def test_credentials_reject_insecure_permissions_and_symlink(self):
+        ns['save_credentials'](self.root,'https://panel.example/test','test-token')
+        cred=Path(self.root)/'private'/'xui-credentials.json'
+        cred.chmod(0o644)
+        with self.assertRaises(ns['PanelError']): ns['load_credentials'](self.root)
+        cred.unlink(); target=Path(self.root)/'other'; target.write_text('untouched'); cred.symlink_to(target)
+        with self.assertRaises(ns['PanelError']): ns['load_credentials'](self.root)
+        self.assertEqual(target.read_text(),'untouched')
+    def test_credentials_reject_insecure_or_symlink_private_directory(self):
+        ns['save_credentials'](self.root,'https://panel.example/test','test-token')
+        private=Path(self.root)/'private'; private.chmod(0o755)
+        with self.assertRaises(ns['PanelError']): ns['load_credentials'](self.root)
+        private.chmod(0o700)
+        (private/'xui-credentials.json').unlink(); private.rmdir()
+        other=Path(self.root)/'other-dir'; other.mkdir(mode=0o700); private.symlink_to(other, target_is_directory=True)
+        with self.assertRaises(ns['PanelError']): ns['save_credentials'](self.root,'https://panel.example/test','new-token')
+        self.assertEqual(list(other.iterdir()),[])
+    def test_failed_atomic_save_preserves_old_credentials(self):
+        ns['save_credentials'](self.root,'https://panel.example/test','old-token')
+        with patch.dict(ns, {'atomic':lambda *_: (_ for _ in ()).throw(OSError('test failure'))}):
+            with self.assertRaises(OSError): ns['save_credentials'](self.root,'https://panel.example/test','new-token')
+        self.assertEqual(ns['load_credentials'](self.root)['token'],'old-token')
     def test_panel_lock_reports_actual_owner(self):
         lockfile=os.path.join(self.root,'xui.lock')
         with open(lockfile,'a') as held:

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — saved panel connection
+
+- Save and reuse the verified panel URL and API token locally in a private 0700 directory and 0600 file.
+- Add menu options to change or remove saved login details without deleting nodes or routing.
+- Preserve old credentials if replacement fails; refuse unsafe permissions and symbolic links.
+
 ## Unreleased — compact 3x-ui status
 
 - Show detailed connection results once and place the latest API/TLS status inside the 3x-ui menu border.

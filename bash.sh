@@ -1108,7 +1108,7 @@ optimizer_is_better() {
            ($bt >= $at * 1.20 and $bl <= $al * 1.10) end'
 }
 
-# Embedded 3x-ui manager; credentials remain in memory and never go on argv.
+# Embedded 3x-ui manager; credentials are never placed on command-line arguments.
 xui_manage() {
     check_root
     have python3 && have jq && have openssl || { err "python3, jq, openssl required"; return 1; }
@@ -1118,7 +1118,7 @@ xui_manage() {
         nodes=$(jq -c --arg code "$code" --arg name "$name" --arg flag "${EMOJIS[$code]}" --argjson port "$port" '. + [{code:$code,name:$name,flag:$flag,port:$port}]' <<< "$nodes") || return 1
     done
     NODE_APP_BASE="$BASE_DIR" NODE_APP_STATE="$STATE_DIR" NODE_APP_NODES="$nodes" PYTHONIOENCODING=utf-8 python3 - <<'NODE_APP_XUI_PY'
-import copy, fcntl, json, os, re, socket, ssl, subprocess, sys, tempfile, termios, time, tty
+import copy, fcntl, json, os, re, socket, ssl, stat, subprocess, sys, tempfile, termios, time, tty
 from contextlib import contextmanager
 import urllib.error, urllib.parse, urllib.request
 
@@ -1335,6 +1335,54 @@ def atomic(path, data):
     finally:
         if os.path.exists(tmp): os.unlink(tmp)
 
+
+def credential_directory(root, create=False):
+    folder=os.path.join(root, 'private')
+    if create:
+        try: os.mkdir(folder, 0o700)
+        except FileExistsError: pass
+    try: info=os.lstat(folder)
+    except FileNotFoundError: return None
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise PanelError('Poushe-ye private bayad directory-e vaqe-i ba owner-e ejra va dastresi 700 bashad: ' + folder)
+    return folder
+
+def load_credentials(root):
+    folder=credential_directory(root)
+    if folder is None: return None
+    path=os.path.join(folder, 'xui-credentials.json')
+    try:
+        fd=os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError: return None
+    except OSError as exc: raise PanelError('File-e vorood ghabel-e baz kardan-e amn nist; symlink mojaz nist.') from exc
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > 16384:
+            raise PanelError('Owner ya permission-e file-e vorood amn nist; file bayad 600 va faghat baraye owner bashad.')
+        with os.fdopen(fd,'r',encoding='utf-8') as f:
+            fd=-1
+            data=json.load(f)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise PanelError('File-e vorood kharab ast; backup begirid va az baznevisi-e khodkar khodari shod.') from exc
+    finally:
+        if fd!=-1: os.close(fd)
+    if not isinstance(data,dict) or not isinstance(data.get('url'),str) or not isinstance(data.get('token'),str):
+        raise PanelError('File-e vorood saakhtar-e motabar nadarad; taghiri dade nashod.')
+    if not data['url'] or not data['token'] or len(data['token'])>4096 or any(ord(c)<33 or ord(c)>126 for c in data['token']):
+        raise PanelError('Address ya token-e zakhire shode motabar nist; taghiri dade nashod.')
+    return data
+
+def save_credentials(root, url, token):
+    folder=credential_directory(root, create=True)
+    # Refuse to overwrite a pre-existing unsafe or corrupt credential file.
+    load_credentials(root)
+    atomic(os.path.join(folder, 'xui-credentials.json'), {'url':url, 'token':token})
+
+def delete_credentials(root):
+    if load_credentials(root) is None: return False
+    os.unlink(os.path.join(root, 'private', 'xui-credentials.json'))
+    return True
+
 def backup(root, config, inbounds):
     folder=os.path.join(root,'xui-backups'); os.makedirs(folder,mode=0o700,exist_ok=True)
     path=os.path.join(folder,time.strftime('%Y%m%d-%H%M%S')+'-'+str(time.time_ns())+'.json')
@@ -1550,16 +1598,48 @@ def panel_mutation_lock(root):
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
 
+def connect_panel(root, path, force_new=False):
+    saved=load_credentials(root)
+    current=None if force_new else saved
+    while True:
+        if current is None:
+            header('3X-UI MANAGER - CONNECT')
+            print('  Panel bayad rooye hamin server va HTTPS motabar dashte bashad.')
+            print('  Address va token pas az etesal, local va faghat baraye root zakhire mishavand.')
+            print('  Token encrypt nemishavad; an ra baraye kasi ersal nakonid.\n')
+            url=clean_input(input('  Panel URL (https://domain:port/base-path; 0 = bazgasht): '))
+            if not url or url=='0': return None
+            token=clean_input(read_secret('  Admin API token: '))
+            if not token: raise PanelError('Token khali ast.')
+            current={'url':url,'token':token}
+        else:
+            print('  ' + color('1;36','[*]') + ' Etelaat-e panel-e zakhire shode estefade mishavad.')
+        try:
+            panel=Panel(current['url'],current['token'])
+            status=check_connection(panel)
+            # Do not switch the credentials if managed state belongs to a different panel.
+            load_state(path,panel)
+        except (PanelError, OSError, ValueError) as exc:
+            print('\n  ' + color('1;31','[!]') + ' ' + str(exc))
+            print(color('1;34', '  ──────────────────────────────────────────────────────'))
+            choice('1', 'Talash-e mojaddad', '1;36')
+            choice('2', 'Taghir-e address / token', '1;33')
+            choice('0', 'Bazgasht', '1;31')
+            opt=clean_input(input('  Entekhab [0-2]: '))
+            if opt=='1': continue
+            if opt=='2': current=None; continue
+            return None
+        if saved is None or current != saved:
+            save_credentials(root,panel.base,current['token'])
+            print('  ' + color('1;32','[+]') + ' Address va token ba dastresi mahdud zakhire shod.')
+        return panel,status
+
 def main():
     root=os.environ['NODE_APP_BASE']; os.makedirs(root,mode=0o700,exist_ok=True)
-    header('3X-UI MANAGER - CONNECT')
-    print('  Panel bayad rooye hamin server va HTTPS motabar dashte bashad.')
-    print('  API token zakhire nemishavad. Token ra baraye kasi ersal nakonid.\n')
-    url=clean_input(input('  Panel URL (https://domain:port/base-path): '))
-    token=clean_input(read_secret('  Admin API token: '))
-    if not token: raise PanelError('Token khali ast.')
-    panel=Panel(url,token); status=check_connection(panel)
-    path=os.path.join(root,'xui-managed.json'); load_state(path,panel)
+    path=os.path.join(root,'xui-managed.json')
+    connected=connect_panel(root,path)
+    if connected is None: return
+    panel,status=connected
     while True:
         header('3X-UI MANAGER', status)
         print(color('1;34', '  ──────────────────────────────────────────────────────'))
@@ -1568,10 +1648,12 @@ def main():
         choice('3', 'Namayesh-e keshvarhaye modiriyat-shode', '1;36')
         choice('4', 'Barrasi-e dobare etesal va certificate', '1;35')
         choice('5', 'Vaziyat-e ghofl va PID-e pardazesh', '1;33')
+        choice('6', 'Taghir-e address ya API token', '1;36')
+        choice('7', 'Hazf-e etelaat-e vorood-e zakhire shode', '1;31')
         print(color('1;34', '  ──────────────────────────────────────────────────────'))
         choice('0', 'Bazgasht be menu-ye asli', '1;31')
         try:
-            action=clean_input(input('\n  Entekhab [0-5]: '))
+            action=clean_input(input('\n  Entekhab [0-7]: '))
             if action=='0': return
             if action=='1':
                 nodes=fixed_nodes(); codes=get_choices('Ezafe',nodes)
@@ -1587,6 +1669,15 @@ def main():
                         if any(c not in state['countries'] for c in codes):
                             raise PanelError('Managed countries changed; review the list and retry.')
                         del_countries(panel,root,state,path,codes)
+            elif action=='7':
+                print('  [!] Faghat address va token pak mishavand; node, inbound va routing dast nemikhorand.')
+                if clean_input(input('  Baraye taid DELETE benevisid: '))=='DELETE':
+                    if delete_credentials(root): print('  [+] Etelaat-e vorood pak shod.')
+                    else: print('  [i] Etelaat-e voroodi zakhire nashode ast.')
+                    return
+            elif action=='6':
+                changed=connect_panel(root,path,force_new=True)
+                if changed is not None: panel,status=changed
             elif action=='5':
                 show_panel_lock(root)
             elif action=='4':
@@ -1599,7 +1690,7 @@ def main():
                 for code, rec in sorted(state['countries'].items()):
                     print('  ' + color('1;36', code) + '  |  inbound port: ' + str(rec.get('port','?')) + '  |  ' + str(rec.get('phase','?')))
             else:
-                raise PanelError('Gozine naamotabar ast; 0 ta 5 ra vared konid.')
+                raise PanelError('Gozine naamotabar ast; 0 ta 7 ra vared konid.')
         except (PanelError, OSError, ValueError, KeyError) as exc:
             print('\n  ' + color('1;31', '[!]') + ' ' + str(exc),file=sys.stderr)
 

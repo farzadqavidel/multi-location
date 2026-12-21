@@ -79,7 +79,13 @@ On the **same host**, with a compatible 3x-ui panel (API verified against 3.12.0
 2. In 3x-ui create an **admin API token** under Panel Settings → Security → API
    Tokens. Do not post the token or put it in shell history.
 3. Run `sudo node-app` → 8 (or `sudo node-app --xui-manage`), enter the panel
-   base URL and paste the token when prompted; input is masked with asterisks. The token is not saved. The connection screen
+   base URL and paste the token when prompted; input is masked with asterisks. After the first
+   successful connection, the URL and token are stored locally and reused automatically.
+   `/etc/tor/t_sin_nodes/private/xui-credentials.json` is plaintext, owned by the executing
+   account (normally root), with directory mode 0700 and file mode 0600; root and anyone with
+   access to root-readable backups can read it. Keep backups private. Menu options 6 and 7
+   change or delete the saved login without deleting managed nodes or panel settings.
+   The connection screen
    shows the API read-access result and whether the panel certificate/key passed the TLS
    preflight. It does not test write access; an admin token is still required. Subsequent menus
    show the last API/TLS status inside the header. Use option 4 to recheck without repeating
