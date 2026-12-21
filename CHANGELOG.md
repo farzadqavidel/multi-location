@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — bounded Tor startup wait
+
+- Bound Tor readiness checks by elapsed time, including network probe time, and report interactive waiting progress.
+- Keep the isolated optimizer startup budget at 60 seconds and show the Tor log path on failure.
+
 ## Unreleased — node lock manager
 
 - Add main menu option 10 to inspect the node lock and identify processes with the file open.

@@ -32,4 +32,6 @@ echo
 python3 "$HERE/test_wait_lock.py" || rc=1
 echo
 python3 "$HERE/test_lock_manager.py" || rc=1
+echo
+bash "$HERE/wait-socks-timeout.sh" || rc=1
 exit "$rc"

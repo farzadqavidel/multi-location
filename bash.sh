@@ -331,14 +331,27 @@ probe_through() {
     echo "$ip $ms"
 }
 
-wait_socks() {
-    local port=$1 timeout=${2:-90} i
-    for i in $(seq 1 "$timeout"); do
-        probe_through "$port" > /dev/null 2>&1 && return 0
+# Bound total wall-clock waiting time, not merely the number of probes. A
+# single SOCKS request can itself take up to PROBE_TIMEOUT seconds.
+wait_socks() (
+    local port=$1 timeout=${2:-90} remaining probe_limit last=-10
+    SECONDS=0
+    [[ "$timeout" =~ ^[1-9][0-9]*$ ]] || return 1
+    while [ "$SECONDS" -lt "$timeout" ]; do
+        remaining=$((timeout - SECONDS))
+        probe_limit=${PROBE_TIMEOUT:-20}
+        [[ "$probe_limit" =~ ^[1-9][0-9]*$ ]] || probe_limit=20
+        [ "$probe_limit" -le "$remaining" ] || probe_limit=$remaining
+        if [ -t 2 ] && [ $((SECONDS - last)) -ge 10 ]; then
+            log "Waiting for Tor on port $port ($SECONDS/$timeout seconds)..."
+            last=$SECONDS
+        fi
+        PROBE_TIMEOUT=$probe_limit probe_through "$port" > /dev/null 2>&1 && return 0
+        [ "$SECONDS" -ge "$timeout" ] && break
         sleep 1
     done
     return 1
-}
+)
 
 # ================= EXIT SELECTION =================
 # chand exit-e vaghe'i sample mikonad: "ip<TAB>latency"
@@ -495,7 +508,7 @@ pin_node_impl() {
     write_torrc "$code" "$port" "ExitNodes {${code,,}}" || return 1
     start_node "$code" "$port" || return 1
     if ! wait_socks "$port" 120; then
-        err "Tor failed to start; log: ${datadir}/notices.log"
+        err "Tor did not become usable within 120 seconds; check: ${datadir}/notices.log"
         return 1
     fi
 
@@ -525,7 +538,7 @@ pin_node_impl() {
     write_torrc "$code" "$port" "$line" || return 1
     start_node "$code" "$port" || return 1
     if ! wait_socks "$port" 120; then
-        err "Tor failed to start after pinning. Log: ${datadir}/notices.log"
+        err "Pinned Tor exit did not become usable within 120 seconds; check: ${datadir}/notices.log"
         return 1
     fi
 
@@ -1761,7 +1774,7 @@ optimizer_temp_start() {
     # shellcheck disable=SC2024
     sudo -u "$user" tor -f "$conf" 9>&- > "$dir/start.log" 2>&1 || return 1
     [ -s "$dir/tor.pid" ] || return 1
-    ( PROBE_TIMEOUT=10; wait_socks "$port" 6 )
+    ( PROBE_TIMEOUT=10; wait_socks "$port" 60 )
 }
 
 optimizer_temp_stop() {
