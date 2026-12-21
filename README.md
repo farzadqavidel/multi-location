@@ -34,7 +34,7 @@ to hold one IP is to pin a **relay fingerprint**, which is exactly what V5.0 doe
 
 - Ubuntu 22+ / Debian 11+ (systemd, `debian-tor` or `tor` user)
 - Root access
-- `tor`, `tor-geoipdb`, `curl`, `jq`, `cron`
+- `tor`, `tor-geoipdb`, `curl`, `jq`, `cron`, `python3`, `tmux`
 
 ---
 
@@ -142,6 +142,18 @@ Main menu:
 [4] Add Location Node (Fixed IP)       [8] 3x-ui Manager
                                        [9] Fixed Exit IP Manager
 ```
+
+### Resumable menu session
+
+When `tmux` is installed and an interactive terminal is available, `node-app` uses a
+private tmux session. Starting `node-app` again reattaches the **same menu and current
+operation** and detaches the earlier client; it does not kill an active task. `Ctrl-B`,
+then `D`, detaches without terminating the menu. Option 0 exits it. Ctrl-Z is disabled
+inside this private menu to prevent accidentally suspending a lock-holding manager.
+Non-interactive commands (such as `node-app --doctor`) do not use tmux. If tmux is
+missing or cannot start, the ordinary menu opens with a warning, without the reattach
+feature. Install it with `sudo apt-get install -y tmux`. After updating node-app, exit an
+existing menu session and reopen it to use the updated code.
 
 `[9] Fixed Exit IP Manager`:
 

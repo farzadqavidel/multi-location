@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — resumable single menu
+
+- Interactive node-app uses a private tmux session and reattaches the existing menu, detaching older clients without killing active work.
+- Disable Ctrl-Z inside the private menu pane to avoid accidentally suspending a panel operation.
+- Install tmux as a dependency; retain a clearly warned ordinary-menu fallback.
+
 ## Unreleased — saved panel connection
 
 - Save and reuse the verified panel URL and API token locally in a private 0700 directory and 0600 file.
