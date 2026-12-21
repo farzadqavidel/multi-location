@@ -6,4 +6,6 @@ rc=0
 bash "$HERE/run-tests.sh" || rc=1
 echo
 bash "$HERE/sim-e2e.sh" || rc=1
+echo
+bash "$HERE/install-test.sh" || rc=1
 exit "$rc"

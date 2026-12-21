@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test-ha-ye tor-automate (bedoone tor, bedoone root, bedoone shabake).
+# Test-ha-ye node-app (bedoone tor, bedoone root, bedoone shabake).
 # shellcheck disable=SC2034  # variable-ha dar shesh-e sourced estefade mishavand
 # Ejra: bash tests/run-tests.sh
 set -uo pipefail
@@ -8,7 +8,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(dirname "$HERE")
 # shellcheck source=/dev/null
-source "$ROOT/tor-automate.sh"
+source "$ROOT/bash.sh"
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -150,7 +150,7 @@ assert_eq "$(wc -l <<< "$PICKS3")" "3" "pin-e 3: ba baghiye por mishavad"
 assert_eq "$(select_pins "$RANKED2" 2 | cut -d'|' -f3 | paste -sd, -)" "1.2.3.10,9.9.9.10" "IP-ha hamrah-e fingerprint"
 
 echo "── 7. hazf-e panel integration ────────────────────────────────────────"
-SRC=$(cat "$ROOT/tor-automate.sh")
+SRC=$(cat "$ROOT/bash.sh")
 assert_absent "$SRC" "api/admin/token" "API-e login-e panel hazf shod"
 assert_absent "$SRC" "api/hosts" "API-e hosts hazf shod"
 assert_absent "$SRC" "panel_batch_create" "tabe'-e panel_batch_create hazf shod"
@@ -202,17 +202,17 @@ printf '%s' "$OB" | jq -e '.[0].settings.servers[0].address == "127.0.0.1"' > /d
 BASE_DIR="$BASE_REAL"
 
 echo "── 9. CLI ─────────────────────────────────────────────────────────────"
-VERIF=$(bash "$ROOT/tor-automate.sh" --verify SG 2>&1)
+VERIF=$(bash "$ROOT/bash.sh" --verify SG 2>&1)
 assert_contains "$VERIF" "root" "--verify bedoone root error-e vazeh midahad"
-HELP=$(bash "$ROOT/tor-automate.sh" --help)
+HELP=$(bash "$ROOT/bash.sh" --help)
 assert_contains "$HELP" "--pin" "--help kar mikonad"
 assert_contains "$HELP" "--doctor" "--help doctor ra neshan midahad"
-STATUS=$(BASE_DIR="$TMP/etc" bash "$ROOT/tor-automate.sh" --status 2>&1)
+STATUS=$(BASE_DIR="$TMP/etc" bash "$ROOT/bash.sh" --status 2>&1)
 assert_contains "$STATUS" "Fixed IP" "--status jadval midahad"
-HEAL=$( TA_BASE_DIR="$TMP/etc" TA_DATA_DIR="$TMP/data" TA_STATE_DIR="$TMP/etc/state" bash "$ROOT/tor-automate.sh" --auto-heal 2>&1 )
+HEAL=$( TA_BASE_DIR="$TMP/etc" TA_DATA_DIR="$TMP/data" TA_STATE_DIR="$TMP/etc/state" bash "$ROOT/bash.sh" --auto-heal 2>&1 )
 assert_eq "$?" "0" "--auto-heal bedoone node crash nemikonad"
 assert_eq "$HEAL" "" "--auto-heal bedoone node chizi chap nemikonad"
-BADPIN=$(bash "$ROOT/tor-automate.sh" --pin XX 2>&1)
+BADPIN=$(bash "$ROOT/bash.sh" --pin XX 2>&1)
 assert_contains "$BADPIN" "poshtibani nemishavad" "--pin ba code-e eshtebah error midahad"
 
 echo

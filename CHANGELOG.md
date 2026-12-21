@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — node-app
+
+- Combined installation and application in `bash.sh`; command is `node-app`.
+- Preserves existing nodes and settings; migrates an existing auto-heal cron job.
+- Corrected the 5.0.4 performance notes: those defaults were not actually changed.
+
 ## [5.0.4] — 2026-12-21
 
 ### Changed

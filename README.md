@@ -1,4 +1,4 @@
-# Tor Automate Engine — V5.0 (Fixed-Exit Edition)
+# node-app — Fixed-Exit Edition
 
 Automated Tor node management engine: many country exits on one server, one SOCKS5 port per
 country, and — new in V5.0 — **a fixed, quality-ranked exit IP per node** instead of a new IP on
@@ -18,7 +18,7 @@ every connection.
 | IP quality | `api.ipapi.is` `abuser_score` — **the free tier returns no such field**, so `grep High` never matched and every IP was accepted | risk from **stopforumspam** (free, no key) + **DNSBL**, plus Tor flags, consensus weight, uptime and measured latency |
 | Selection | first IP that answered, up to 3 retries | up to *N* sampled exits ranked by `score`, best one pinned, best-of-`/24` kept distinct for pool mode |
 | Panel | option 9 = PasarGuard API (login, core upload, hosts, xray restart) | option 9 = **Fixed Exit IP Manager** (pin / re-pin / inspect) |
-| Auto-heal | restarted the instance, accepting whatever IP came | checks the pin first; re-pins **only** when the pinned relay is really gone |
+| Auto-heal | restarted the instance, accepting whatever IP came | checks the pin first; may re-pin after a failed probe or relay check |
 | SOCKS | `0.0.0.0` | `127.0.0.1` by default (`SOCKS_BIND`); IPv6 disabled in the client |
 | Tests | none | 54 unit tests + 25 simulated end-to-end assertions (`tests/`) |
 
@@ -40,31 +40,34 @@ to hold one IP is to pin a **relay fingerprint**, which is exactly what V5.0 doe
 
 ## Installation
 
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/<you>/tor-automate/main/install.sh)
-```
-
-or, from a clone:
+On Debian / Ubuntu with root access:
 
 ```bash
-git clone <repo> tor-automate && cd tor-automate
-sudo bash install.sh          # or: sudo ./tor-automate.sh  → option 1
+git clone https://github.com/farzadqavidel/multi-location.git
+cd multi-location
+sudo bash bash.sh
 ```
 
-`install.sh` honours `REPO=<raw-url-base>` so a fork can be installed without editing the script.
+The single `bash.sh` installs dependencies and `/usr/local/bin/node-app`, then opens the menu.
+To update an existing clone: `git pull --ff-only` followed by `sudo bash bash.sh`.
+Existing node configurations, pins, ports, and settings are preserved; installation does not
+re-pin or restart running nodes. Existing `tor-automate` installations retain their old binary for
+compatibility. Existing `/etc/cron.d/tor_automate_heal` is migrated to `node_app_heal`;
+a new installation does not automatically enable auto-heal. Auto-heal, if enabled, can re-pin
+and change an exit IP. Dependencies are installed with apt, so network access is required.
 
 ---
 
 ## Usage
 
 ```
-tor-automate                 # interactive menu
-tor-automate --pin DE        # (re-)pick the best fixed exit for one country
-tor-automate --status        # table of every node and its pinned exit IP
-tor-automate --auto-heal     # what the cron job runs every 30 minutes
-tor-automate --doctor        # are my nodes really fixed? (FIXED / CHURNING / MISMATCH / BROKEN)
-tor-automate --verify SG     # 5 fresh requests through one node, must all return one IP
-tor-automate --xui           # ready-to-paste 3x-ui outbounds + routing rules
+node-app                 # interactive menu
+node-app --pin DE        # (re-)pick the best fixed exit for one country
+node-app --status        # table of every node and its pinned exit IP
+node-app --auto-heal     # run an auto-heal check (may re-pin)
+node-app --doctor        # are my nodes really fixed? (FIXED / CHURNING / MISMATCH / BROKEN)
+node-app --verify SG     # 5 fresh requests through one node, must all return one IP
+node-app --xui           # ready-to-paste 3x-ui outbounds + routing rules
 ```
 
 Main menu:
@@ -148,7 +151,7 @@ sample → score → pin pipeline (never a random restart).
 | `PROBE_SAMPLES` | `12` | how many exits are sampled before choosing |
 | `RISK_MAX` | `50` | warning threshold; the best candidate is still pinned if everything is worse |
 | `SOCKS_BIND` | `127.0.0.1` | changed only if the consumer of the SOCKS port is on another host |
-| `MAX_CIRCUIT_DIRTINESS` | `1800` | how long a circuit may be reused; with a pinned exit a shorter value lets Tor find a faster path to the same relay (IP stays fixed) |
+| `MAX_CIRCUIT_DIRTINESS` | `43200` | how long a circuit may be reused; changing it does not guarantee a faster path |
 
 ### A note on `fixed` vs `pool`
 
@@ -192,7 +195,7 @@ The engine does not touch any panel, so the last step is manual — and it is th
 address and the port get mixed up. `--xui` prints exactly what to paste:
 
 ```bash
-sudo tor-automate --xui
+sudo node-app --xui
 ```
 
 ```
@@ -240,9 +243,9 @@ can leave through different relays at the very same moment — and it also chang
 Fix and prove it on the server:
 
 ```bash
-sudo tor-automate --doctor          # per node: FIXED / CHURNING / MISMATCH / BROKEN
-sudo tor-automate --pin SG          # pin the best SG exit
-sudo tor-automate --verify SG       # 5 fresh requests must all return one IP
+sudo node-app --doctor          # per node: FIXED / CHURNING / MISMATCH / BROKEN
+sudo node-app --pin SG          # pin the best SG exit
+sudo node-app --verify SG       # 5 fresh requests must all return one IP
 ```
 
 ```

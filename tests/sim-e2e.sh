@@ -19,7 +19,7 @@ export PATH="$SIM/bin:$PATH"
 
 # torrc-ha bayad bedoone root neveshte beshavand
 # shellcheck source=/dev/null
-source "$ROOT/tor-automate.sh"
+source "$ROOT/bash.sh"
 BASE_DIR="$TMP/etc"; DATA_DIR="$TMP/data"; STATE_DIR="$BASE_DIR/state"; CACHE_DIR="$BASE_DIR/cache"
 mkdir -p "$BASE_DIR" "$DATA_DIR/DE_9080" "$STATE_DIR" "$CACHE_DIR"
 POOL_TTL=0
@@ -80,7 +80,7 @@ pin_node DE Germany 9080 > /dev/null 2>&1
 assert_eq "$(state_get DE 9080 exit_ip)" "84.200.1.5" "ghabl az marg: relay-e pak"
 touch "$SIM_DIR/dead/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 HEAL=$( TA_BASE_DIR="$BASE_DIR" TA_DATA_DIR="$DATA_DIR" TA_STATE_DIR="$STATE_DIR" TA_CACHE_DIR="$CACHE_DIR" \
-        SIM_DIR="$SIM_DIR" PATH="$SIM/bin:$PATH" bash "$ROOT/tor-automate.sh" --auto-heal 2>&1 )
+        SIM_DIR="$SIM_DIR" PATH="$SIM/bin:$PATH" bash "$ROOT/bash.sh" --auto-heal 2>&1 )
 NEW_IP=$(state_get DE 9080 exit_ip)
 NEW_LINE=$(sed -n 's/^ExitNodes //p' "$CONF")
 assert_eq "$NEW_IP" "185.220.100.242" "auto-heal behtarin relay-e zende ra pin kard"
@@ -95,7 +95,7 @@ echo "── E2E 5: salamat pas az heals ─────────────
 R=$(probe_through 9080)
 assert_eq "${R% *}" "185.220.100.242" "node ba pin-e jadid javab midahad"
 HEAL2=$( TA_BASE_DIR="$BASE_DIR" TA_DATA_DIR="$DATA_DIR" TA_STATE_DIR="$STATE_DIR" TA_CACHE_DIR="$CACHE_DIR" \
-         SIM_DIR="$SIM_DIR" PATH="$SIM/bin:$PATH" bash "$ROOT/tor-automate.sh" --auto-heal 2>&1 )
+         SIM_DIR="$SIM_DIR" PATH="$SIM/bin:$PATH" bash "$ROOT/bash.sh" --auto-heal 2>&1 )
 assert_eq "$HEAL2" "" "heal-e dovom hich kari nemikonad (salem ast)"
 
 echo "── E2E 6: unpin (bargasht be halat-e keshvari) ────────────────────────"

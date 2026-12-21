@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tor Automate Engine V5.0 (Fixed-Exit Edition)
+# node-app (Fixed-Exit Edition)
 #
 # Taghirat-e asli nesbat be V4.5:
 #   - Bakhsh-e "Panel Integration" (Pasarguard / Marzban / x-ui API) KAMEL hazf shod.
@@ -612,15 +612,10 @@ background_auto_heal() {
 # ================= UI FUNCTIONS =================
 draw_header() {
     clear
-    echo -e "${MAGENTA} ╔════════════════════════════════════════════════════════╗${NC}"
-    echo -e "${MAGENTA} ║${CYAN}  ████████╗ ██████╗ ██████╗                               ${MAGENTA}║${NC}"
-    echo -e "${MAGENTA} ║${CYAN}  ╚══██╔══╝██╔═══██╗██╔══██╗                              ${MAGENTA}║${NC}"
-    echo -e "${MAGENTA} ║${CYAN}     ██║   ██║   ██║██████╔╝                              ${MAGENTA}║${NC}"
-    echo -e "${MAGENTA} ║${CYAN}     ██║   ██║   ██║██╔══██╗                              ${MAGENTA}║${NC}"
-    echo -e "${MAGENTA} ║${CYAN}     ██║   ╚██████╔╝██║  ██║                              ${MAGENTA}║${NC}"
-    echo -e "${MAGENTA} ║${CYAN}     ╚═╝    ╚═════╝ ╚═╝  ╚═╝                              ${MAGENTA}║${NC}"
-    echo -e "${MAGENTA} ║${YELLOW}   A U T O M A T E   E N G I N E   V5.0  (FIXED IP)    ${MAGENTA}║${NC}"
-    echo -e "${MAGENTA} ╚════════════════════════════════════════════════════════╝${NC}"
+    echo -e "${MAGENTA}╔════════════════════════════════════════════════════════╗${NC}"
+    echo -e "${MAGENTA}║${CYAN}                  N O D E - A P P                       ${MAGENTA}║${NC}"
+    echo -e "${MAGENTA}║${YELLOW}                   FIXED EXIT IP                        ${MAGENTA}║${NC}"
+    echo -e "${MAGENTA}╚════════════════════════════════════════════════════════╝${NC}"
     echo ""
 }
 
@@ -661,26 +656,31 @@ list_locations() {
 
 install_engine() {
     check_root
-    draw_header
-    log "Updating package lists..."
-    apt-get update -qq
-    log "Installing prerequisites (tor, tor-geoipdb, curl, jq, ...)..."
-    apt-get install -y tor tor-geoipdb curl jq nano openssl unzip zip cron
-    systemctl stop tor 2>/dev/null || true
-    systemctl disable tor 2>/dev/null || true
-    mkdir -p "$BASE_DIR" "$DATA_DIR" "$STATE_DIR" "$CACHE_DIR"
+    local source_file=${BASH_SOURCE[0]} bin_dir=${NODE_APP_BIN_DIR:-/usr/local/bin}
+    local cron_dir=${NODE_APP_CRON_DIR:-/etc/cron.d} tmp cron_tmp
+    [ -f "$source_file" ] && [ -r "$source_file" ] || { err "Run installation from a downloaded bash.sh file."; return 1; }
+    have apt-get || { err "apt-get not found; Debian/Ubuntu is required."; return 1; }
+    log "Installing dependencies (existing nodes and settings will be preserved)..."
+    apt-get update -qq || { err "apt update failed"; return 1; }
+    apt-get install -y tor tor-geoipdb curl jq nano openssl unzip zip cron || { err "Dependency installation failed"; return 1; }
+    mkdir -p "$BASE_DIR" "$DATA_DIR" "$STATE_DIR" "$CACHE_DIR" "$bin_dir" "$cron_dir" || return 1
     chown -R "$(tor_user):$(tor_user)" "$DATA_DIR" 2>/dev/null || true
-    [ -f "$SETTINGS_FILE" ] || save_settings
-
-    cp "$0" /usr/local/bin/tor-automate
-    chmod +x /usr/local/bin/tor-automate
-    echo "*/30 * * * * root /usr/local/bin/tor-automate --auto-heal > /dev/null 2>&1" > /etc/cron.d/tor_automate_heal
-    chmod 644 /etc/cron.d/tor_automate_heal
-    systemctl restart cron 2>/dev/null || true
-
-    ok "Engine & Core Tools Installed Successfully! Background Auto-Heal is Active."
-    warn "Bakhsh-e Panel Integration (Pasarguard/Marzban) dar V5.0 hazf shode ast."
-    sleep 3
+    [ -f "$SETTINGS_FILE" ] || save_settings || return 1
+    # Copy atomically; works even when re-installing from the installed command.
+    tmp=$(mktemp "$bin_dir/.node-app.XXXXXX") || return 1
+    if ! cp "$source_file" "$tmp" || ! chmod 755 "$tmp" || ! mv -f "$tmp" "$bin_dir/node-app"; then
+        rm -f "$tmp"; err "Could not install node-app"; return 1
+    fi
+    # Preserve an existing auto-heal choice, without running both cron jobs.
+    if [ -f "$cron_dir/tor_automate_heal" ]; then
+        cron_tmp=$(mktemp "$cron_dir/.node-app.XXXXXX") || return 1
+        if ! printf '*/30 * * * * root %s/node-app --auto-heal > /dev/null 2>&1\n' "$bin_dir" > "$cron_tmp" || ! chmod 644 "$cron_tmp" || ! mv -f "$cron_tmp" "$cron_dir/node_app_heal"; then
+            rm -f "$cron_tmp"; err "Cron migration failed; old cron retained."; return 1
+        fi
+        rm -f "$cron_dir/tor_automate_heal" || { err "Could not remove old cron; disable duplicate manually."; return 1; }
+        warn "Existing auto-heal migrated; it may re-pin and change the exit IP."
+    fi
+    ok "node-app installed. Existing nodes and settings preserved."
 }
 
 purge_legacy_panel_files() {
@@ -708,7 +708,7 @@ uninstall_engine() {
     apt-get remove --purge -y tor tor-geoipdb
     apt-get autoremove -y
     rm -rf "$BASE_DIR" "$DATA_DIR"
-    rm -f /etc/cron.d/tor_automate_heal /usr/local/bin/tor-automate
+    rm -f /etc/cron.d/tor_automate_heal /etc/cron.d/node_app_heal /usr/local/bin/node-app
     ok "Uninstallation complete."
     warn "Age V4.5 inbounds/outbounds/hosts dar panel sakhte bood, anha ra dastan pak konid."
     exit 0
@@ -1062,7 +1062,7 @@ classify_exit_state() {
 
 cmd_verify() {
     local cc=${1:-}
-    [ -z "$cc" ] && { err "Estefade: tor-automate --verify SG"; return 1; }
+    [ -z "$cc" ] && { err "Estefade: node-app --verify SG"; return 1; }
     local idx code name port found=0
     for idx in "${ORDER[@]}"; do
         IFS=':' read -r code name port <<< "${NODES[$idx]}"
@@ -1087,7 +1087,7 @@ cmd_verify() {
     case "$verdict" in
         FIXED)    ok "verdict: FIXED — hame-ye darkhast-ha hamoon IP ra dadand" ;;
         CHURNING) warn "verdict: CHURNING — node pin NASHODE; IP tab-e har circuit avaz mishavad."
-                  warn "         rah-e hal: sudo tor-automate --pin ${code}" ;;
+                  warn "         rah-e hal: sudo node-app --pin ${code}" ;;
         MISMATCH) warn "verdict: MISMATCH — pin set shode vali IP avaz mishavad."
                   warn "         dalil-ha: tor-geoipdb nasb nist / do instance rooye hamoon port / relay-e pin shode daghal shode"
                   warn "         check: apt-get install -y tor-geoipdb ; ss -tlnp | grep ${port}" ;;
@@ -1132,7 +1132,7 @@ cmd_doctor() {
         done
     done
     echo ""
-    warn "CHURNING = node pin nashode (ExitNodes {cc}); baraye IP-e sabet: tor-automate --pin <CC>"
+    warn "CHURNING = node pin nashode (ExitNodes {cc}); baraye IP-e sabet: node-app --pin <CC>"
     return 0
 }
 
@@ -1181,11 +1181,12 @@ cmd_xui() {
 # ================= MAIN =================
 main() {
     case "${1:-}" in
+        --install) install_engine || exit 1; return 0 ;;
         --auto-heal) shift; background_auto_heal ;;
         --pin)
             load_settings
             local cc=${2:-}
-            [ -z "$cc" ] && { err "Estefade: tor-automate --pin DE"; exit 1; }
+            [ -z "$cc" ] && { err "Estefade: node-app --pin DE"; exit 1; }
             local idx code name port found=0
             for idx in "${ORDER[@]}"; do
                 IFS=':' read -r code name port <<< "${NODES[$idx]}"
@@ -1208,14 +1209,15 @@ main() {
             load_settings; draw_header; show_pins; exit 0 ;;
         --help|-h)
             cat <<EOF
-tor-automate V5.0 (fixed exits)
-  tor-automate                # menu
-  tor-automate --pin DE       # pin-e jadid baraye yek keshvar
-  tor-automate --status       # IP-haye sabet-e hame-ye node-ha
-  tor-automate --verify SG    # aya IP-e in node vaghean sabet ast? (5 darkhast)
-  tor-automate --doctor       # barrasi-e hame-ye node-ha: FIXED / CHURNING / MISMATCH / BROKEN
-  tor-automate --xui          # JSON-e amade-ye outbound + routing baraye 3x-ui
-  tor-automate --auto-heal    # baraye cron
+node-app (fixed exits)
+  node-app --install          # install or update without opening menu
+  node-app                # menu
+  node-app --pin DE       # pin-e jadid baraye yek keshvar
+  node-app --status       # IP-haye sabet-e hame-ye node-ha
+  node-app --verify SG    # aya IP-e in node vaghean sabet ast? (5 darkhast)
+  node-app --doctor       # barrasi-e hame-ye node-ha: FIXED / CHURNING / MISMATCH / BROKEN
+  node-app --xui          # JSON-e amade-ye outbound + routing baraye 3x-ui
+  node-app --auto-heal    # baraye cron
 EOF
             exit 0 ;;
     esac
@@ -1246,7 +1248,7 @@ EOF
         local main_choice
         read -r -p "Enter choice [0-9]: " main_choice || exit 0   # EOF (cron/pipe) -> kharej shav
         case "$main_choice" in
-            1) install_engine ;;
+            1) install_engine || warn "Installation failed."; sleep 2 ;;
             2) apt-get update -qq && apt-get -y upgrade; ok "System updated."; sleep 2 ;;
             3) uninstall_engine ;;
             4) add_single_node ;;
@@ -1262,5 +1264,8 @@ EOF
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    if [ "$#" -eq 0 ] && [ "$(basename "$0")" = "bash.sh" ]; then
+        install_engine || exit 1
+    fi
     main "$@"
 fi
