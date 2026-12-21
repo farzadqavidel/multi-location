@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — responsive menus
+
+- Keep menus accessible while node-changing operations are serialized.
+- Release the operation lock when each action completes, rather than holding it while the menu is open.
+
 ## Unreleased — lock handling
 
 - Prevent Tor processes from inheriting the node-app operation lock.

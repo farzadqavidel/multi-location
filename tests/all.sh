@@ -18,4 +18,6 @@ echo
 bash "$HERE/pin-rollback.sh" || rc=1
 echo
 bash "$HERE/lock-inheritance.sh" || rc=1
+echo
+bash "$HERE/lock-menu.sh" || rc=1
 exit "$rc"

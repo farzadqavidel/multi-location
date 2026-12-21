@@ -769,7 +769,7 @@ add_single_node() {
             warn "Node $code - $name is already active."
             sleep 2
         else
-            pin_node "$code" "$name" "$port"
+            run_locked add_one_checked "$code" "$name" "$port"
             read -r -p "Press Enter to return..."
         fi
     else
@@ -778,9 +778,16 @@ add_single_node() {
     fi
 }
 
+
+add_one_checked() {
+    local code=$1 name=$2 port=$3
+    if [ -f "$(node_conf "$code" "$port")" ]; then warn "$code already exists."; return 1; fi
+    pin_node "$code" "$name" "$port"
+}
+
 add_selected_nodes() {
     local -n _sel=$1
-    local idx code name port
+    local idx code name port failures=0
     for idx in "${_sel[@]}"; do
         IFS=':' read -r code name port <<< "${NODES[$idx]}"
         if [ -f "$(node_conf "$code" "$port")" ]; then
@@ -789,9 +796,10 @@ add_selected_nodes() {
         fi
         echo ""
         log "Processing ${code} - ${name} ..."
-        pin_node "$code" "$name" "$port"
+        pin_node "$code" "$name" "$port" || { warn "$code: pin failed"; failures=$((failures + 1)); }
         sleep 1
     done
+    [ "$failures" -eq 0 ]
 }
 
 bulk_add_nodes() {
@@ -807,8 +815,7 @@ bulk_add_nodes() {
     case "$bulk_opt" in
         1)
             warn "Deploying ALL uninstalled nodes (har node yek pin-e jadid migirad)..."
-            add_selected_nodes ORDER
-            ok "Full deployment sequence complete!"
+            if run_locked add_selected_nodes ORDER; then ok "Full deployment sequence complete!"; fi
             ;;
         2)
             list_locations
@@ -831,15 +838,13 @@ bulk_add_nodes() {
                 fi
             done
             if [ ${#wanted[@]} -eq 0 ]; then err "Hich index/code-e motabegi peida nashod."; sleep 2; return; fi
-            add_selected_nodes wanted
-            ok "Custom batch deployment complete!"
+            if run_locked add_selected_nodes wanted; then ok "Custom batch deployment complete!"; fi
             ;;
         3)
             # shellcheck disable=SC2034  # estefade az tarigh-e nameref dar add_selected_nodes
             local -a main_list=("02" "03" "04" "08" "12" "13" "15" "17" "36" "37")
             warn "Deploying Main Countries..."
-            add_selected_nodes main_list
-            ok "Main Countries deployment complete!"
+            if run_locked add_selected_nodes main_list; then ok "Main Countries deployment complete!"; fi
             ;;
         *) return ;;
     esac
@@ -887,6 +892,21 @@ view_active_nodes() {
     done
 }
 
+delete_one_node() {
+    local code=$1 port=$2
+    stop_node "$code" "$port"
+    rm -f "$(node_conf "$code" "$port")" "$(node_state "$code" "$port")"
+    rm -rf "$(node_datadir "$code" "$port")"
+}
+
+delete_selected_nodes() {
+    local idx code port
+    for idx in "$@"; do
+        IFS=':' read -r code _ port <<< "${NODES[$idx]}"
+        delete_one_node "$code" "$port" || return 1
+    done
+}
+
 edit_delete_nodes() {
     local idx code name port
     draw_header
@@ -910,22 +930,15 @@ edit_delete_nodes() {
     [[ "$del_sel" == "0" || -z "$del_sel" ]] && return
 
     if [[ "$del_sel" == "99" ]]; then
-        for idx in "${active_nodes[@]}"; do
-            IFS=':' read -r code name port <<< "${NODES[$idx]}"
-            stop_node "$code" "$port"
-            rm -f "$(node_conf "$code" "$port")" "$(node_state "$code" "$port")"
-            rm -rf "$(node_datadir "$code" "$port")"
-        done
-        ok "All nodes removed."; sleep 2; return
+        if run_locked delete_selected_nodes "${active_nodes[@]}"; then ok "All nodes removed."; fi
+        sleep 2; return
     fi
 
     del_sel=$(printf "%02d" "$((10#$del_sel))" 2>/dev/null) || return
     if [[ -n "${NODES[$del_sel]}" ]]; then
         IFS=':' read -r code name port <<< "${NODES[$del_sel]}"
-        stop_node "$code" "$port"
-        rm -f "$(node_conf "$code" "$port")" "$(node_state "$code" "$port")"
-        rm -rf "$(node_datadir "$code" "$port")"
-        ok "Node removed."; sleep 2
+        if run_locked delete_one_node "$code" "$port"; then ok "Node removed."; fi
+        sleep 2
     else
         err "Index-e naamtebar."; sleep 2
     fi
@@ -1017,10 +1030,20 @@ exit_settings() {
     done
 }
 
+repin_all_nodes() {
+    local idx code name port failures=0
+    for idx in "${ORDER[@]}"; do
+        IFS=':' read -r code name port <<< "${NODES[$idx]}"
+        [ -f "$(node_conf "$code" "$port")" ] || continue
+        echo ""
+        pin_node "$code" "$name" "$port" || { warn "$code: pin failed"; failures=$((failures + 1)); }
+    done
+    [ "$failures" -eq 0 ]
+}
+
 exit_manager() {
     check_root
     load_settings
-    local idx code name port
     while true; do
         draw_header
         echo -e "📌 ${MAGENTA}[ FIXED EXIT IP MANAGER ]${NC}"
@@ -1040,27 +1063,22 @@ exit_manager() {
         case "$opt" in
             1)
                 if pick_node_interactive; then
-                    pin_node "$PIN_CODE" "$PIN_NAME" "$PIN_PORT"
+                    run_locked pin_node "$PIN_CODE" "$PIN_NAME" "$PIN_PORT"
                     read -r -p "Press Enter..."
                 else
                     sleep 2
                 fi ;;
             2)
-                for idx in "${ORDER[@]}"; do
-                    IFS=':' read -r code name port <<< "${NODES[$idx]}"
-                    [ -f "$(node_conf "$code" "$port")" ] || continue
-                    echo ""
-                    pin_node "$code" "$name" "$port"
-                done
+                run_locked repin_all_nodes
                 read -r -p "Press Enter..."
                 ;;
             3) show_country_pool ;;
-            4) exit_settings ;;
+            4) run_locked exit_settings; load_settings ;;
             5)
                 if pick_node_interactive; then
-                    unpin_node "$PIN_CODE" "$PIN_PORT"; sleep 2
+                    run_locked unpin_node "$PIN_CODE" "$PIN_PORT"; sleep 2
                 fi ;;
-            6) optimize_all; read -r -p "Press Enter..." ;;
+            6) run_locked optimize_all; read -r -p "Press Enter..." ;;
             7)
                 warn "This can automatically change fixed IPs and download test data."
                 read -r -p "Type YES to enable: " confirm
@@ -1666,17 +1684,28 @@ cmd_xui() {
 
 # ================= MAIN =================
 lock_node_operations() {
-    # Interactive menus and background jobs share this lock, so they cannot
-    # rewrite the same Tor config concurrently. Non-root read-only use skips it.
-    [ "${EUID}" -eq 0 ] || return 0
+    # Only mutating operations share the lock; opening the menu never needs it.
+    [ "${EUID}" -eq 0 ] || [ -n "${NODE_APP_LOCK_FILE:-}" ] || return 0
     have flock || { err "flock is required"; return 1; }
     exec 9>"${NODE_APP_LOCK_FILE:-/run/lock/node-app.lock}" || return 1
-    flock -n 9 || { warn "Another node-app operation is running; try again later."; return 1; }
+    flock -n 9 || { warn "Another node operation is running; this action is unavailable for now. The menu remains accessible."; return 1; }
+}
+
+# Subshell guarantees the descriptor and lock are released when the action ends.
+run_locked() (
+    lock_node_operations || return 1
+    "$@"
+)
+
+update_system() {
+    check_root
+    apt-get update -qq && apt-get -y upgrade || { err "System update failed."; return 1; }
+    ok "System updated."
 }
 
 main() {
     case "${1:-}" in
-        --install) install_engine || exit 1; return 0 ;;
+        --install) run_locked install_engine || exit 1; return 0 ;;
         --auto-heal) lock_node_operations || exit 1; shift; background_auto_heal ;;
         --optimize) check_root; lock_node_operations || exit 1; optimize_all; exit $? ;;
         --pin)
@@ -1722,7 +1751,6 @@ EOF
             exit 0 ;;
     esac
 
-    lock_node_operations || exit 1
     load_settings
     while true; do
         draw_header
@@ -1750,9 +1778,9 @@ EOF
         local main_choice
         read -r -p "Enter choice [0-9]: " main_choice || exit 0   # EOF (cron/pipe) -> kharej shav
         case "$main_choice" in
-            1) install_engine || warn "Installation failed."; sleep 2 ;;
-            2) apt-get update -qq && apt-get -y upgrade; ok "System updated."; sleep 2 ;;
-            3) uninstall_engine ;;
+            1) run_locked install_engine || warn "Installation failed or another operation is running."; sleep 2 ;;
+            2) run_locked update_system; sleep 2 ;;
+            3) run_locked uninstall_engine ;;
             4) add_single_node ;;
             5) bulk_add_nodes ;;
             6) view_active_nodes ;;
@@ -1767,7 +1795,7 @@ EOF
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     if [ "$#" -eq 0 ] && [ "$(basename "$0")" = "bash.sh" ]; then
-        install_engine || exit 1
+        run_locked install_engine || exit 1
     fi
     main "$@"
 fi

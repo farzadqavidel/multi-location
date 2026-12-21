@@ -113,9 +113,9 @@ Run once via menu 9 → 6 or `sudo node-app --optimize`. Menu 9 → 7 enables a
 six-hour cron schedule; option 8 disables it. **Optimization changes the public
 IP** when it switches. It uses bandwidth and can fail or skip when the test
 endpoint, Tor, or Onionoo is unreachable. The schedule is not enabled by default.
-The menu and background jobs use a shared lock; keeping the menu open can cause
-scheduled checks to skip. The legacy auto-heal schedule is separate and may also
-change IPs.
+The menu remains accessible while a shared lock prevents simultaneous node-changing
+operations. A scheduled check skips if another operation holds the lock. The legacy
+auto-heal schedule is separate and may also change IPs.
 
 Main menu:
 
