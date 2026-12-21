@@ -1119,6 +1119,7 @@ xui_manage() {
     done
     NODE_APP_BASE="$BASE_DIR" NODE_APP_STATE="$STATE_DIR" NODE_APP_NODES="$nodes" python3 - <<'NODE_APP_XUI_PY'
 import copy, fcntl, getpass, json, os, re, socket, ssl, subprocess, sys, tempfile, time
+from contextlib import contextmanager
 import urllib.error, urllib.parse, urllib.request
 
 class PanelError(Exception): pass
@@ -1353,25 +1354,51 @@ def del_countries(panel, root, state, path, codes):
         panel.delete(rec['id']); del state['countries'][c]; atomic(path,state); config=new
         print(c,'deleted')
 
+@contextmanager
+def panel_mutation_lock(root):
+    # Keep menus usable; serialize only operations that modify panel state.
+    with open(os.path.join(root, 'xui.lock'), 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise PanelError('Another 3x-ui operation holds the lock. Menu is still available; try again after it finishes.') from exc
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
 def main():
     root=os.environ['NODE_APP_BASE']; os.makedirs(root,mode=0o700,exist_ok=True)
-    lock=open(os.path.join(root,'xui.lock'),'w'); fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     print('3x-ui manager: same host only, HTTPS and admin API token required.')
     url=input('Panel URL (https://domain:port/base-path): ').strip()
     token=getpass.getpass('3x-ui admin API token (not saved): ').strip()
     if not token: raise PanelError('Token is empty')
     panel=Panel(url,token); panel.inbounds()
-    path=os.path.join(root,'xui-managed.json'); state=load_state(path,panel)
+    path=os.path.join(root,'xui-managed.json'); load_state(path,panel)
     while True:
         print('\n[1] Add fixed countries  [2] Delete managed countries  [3] List managed  [0] Back')
         action=input('Choice: ').strip()
         if action=='0': return
-        if action=='1':
-            nodes=fixed_nodes(); codes=get_choices('Add',nodes); add_countries(panel,root,state,path,codes,nodes)
-        elif action=='2':
-            codes=get_choices('Delete',state['countries']); del_countries(panel,root,state,path,codes)
-        elif action=='3':
-            print(json.dumps(state['countries'],indent=2,ensure_ascii=False))
+        try:
+            if action=='1':
+                nodes=fixed_nodes(); codes=get_choices('Add',nodes)
+                if codes:
+                    with panel_mutation_lock(root):
+                        state=load_state(path,panel)
+                        add_countries(panel,root,state,path,codes,nodes)
+            elif action=='2':
+                state=load_state(path,panel); codes=get_choices('Delete',state['countries'])
+                if codes:
+                    with panel_mutation_lock(root):
+                        state=load_state(path,panel)
+                        if any(c not in state['countries'] for c in codes):
+                            raise PanelError('Managed countries changed; review the list and retry.')
+                        del_countries(panel,root,state,path,codes)
+            elif action=='3':
+                state=load_state(path,panel)
+                print(json.dumps(state['countries'],indent=2,ensure_ascii=False))
+        except (PanelError, OSError, ValueError, KeyError) as exc:
+            print('Action not completed:',str(exc),file=sys.stderr)
 
 if __name__ == '__main__':
     try:

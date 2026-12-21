@@ -1,4 +1,5 @@
-import builtins, copy, json, os, runpy, tempfile, unittest
+import builtins, copy, fcntl, io, json, os, runpy, tempfile, unittest
+from contextlib import redirect_stdout, redirect_stderr
 from unittest.mock import patch
 from pathlib import Path
 
@@ -66,6 +67,33 @@ class Tests(unittest.TestCase):
         self.assertEqual(ns['stable_inbounds'](a),ns['stable_inbounds'](b))
         b[0]['settings']['clients'].append({'id':'new'})
         self.assertNotEqual(ns['stable_inbounds'](a),ns['stable_inbounds'](b))
+    def test_panel_mutation_lock_excludes_other_writers_and_releases(self):
+        with ns['panel_mutation_lock'](self.root):
+            with self.assertRaises(ns['PanelError']):
+                with ns['panel_mutation_lock'](self.root): pass
+        with ns['panel_mutation_lock'](self.root): pass
+    def test_menu_and_listing_work_during_held_lock(self):
+        with open(os.path.join(self.root,'xui.lock'),'a') as held:
+            fcntl.flock(held,fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
+                 patch.dict(ns, {'Panel':lambda *_:self.panel}), \
+                 patch.object(ns['getpass'],'getpass',return_value='token'), \
+                 patch.object(builtins,'input',side_effect=['https://panel.example/test','3','0']), \
+                 redirect_stdout(io.StringIO()) as out:
+                ns['main']()
+            self.assertIn('[1] Add fixed countries',out.getvalue())
+    def test_locked_mutation_reports_error_and_returns_to_menu(self):
+        with open(os.path.join(self.root,'xui.lock'),'a') as held:
+            fcntl.flock(held,fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
+                 patch.dict(ns, {'Panel':lambda *_:self.panel,'fixed_nodes':lambda:self.nodes}), \
+                 patch.object(ns['getpass'],'getpass',return_value='token'), \
+                 patch.object(builtins,'input',side_effect=['https://panel.example/test','1','US','0']), \
+                 redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                ns['main']()
+            self.assertIn('Another 3x-ui operation holds the lock',err.getvalue())
+            self.assertGreaterEqual(out.getvalue().count('[1] Add fixed countries'),2)
+            self.assertEqual(self.panel.items,[])
     def test_reject_http(self):
         with self.assertRaises(ns['PanelError']): ns['Panel']('http://example.com', 'secret')
     def test_saves_private_state(self):

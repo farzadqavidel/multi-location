@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — 3x-ui lock handling
+
+- Keep 3x-ui menu available while another panel operation holds its lock.
+- Lock only add/delete operations and return a clear message without exiting the menu.
+
 ## Unreleased — responsive menus
 
 - Keep menus accessible while node-changing operations are serialized.

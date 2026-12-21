@@ -88,6 +88,10 @@ On the **same host**, with a compatible 3x-ui panel (API verified against 3.12.0
 5. The delete menu removes only objects tracked by this manager; it refuses to
    delete inbounds containing clients or references modified elsewhere.
 
+The 3x-ui menu can be opened in multiple sessions, while add/delete operations
+use a separate lock to prevent simultaneous panel changes. If another operation
+held the lock, the action reports that it is busy and returns to the menu.
+
 The panel API may restart/reload Xray. A private local snapshot of the Xray
 settings and inbounds is saved before changes under
 `/etc/tor/t_sin_nodes/xui-backups` (it may contain sensitive credentials).
