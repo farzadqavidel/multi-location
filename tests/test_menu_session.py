@@ -43,6 +43,8 @@ def wait_exit(pid,timeout=10):
 
 try:
     first,first_fd=spawn(); until(first_fd,b'Enter choice [0-9]:')
+    status=subprocess.check_output(['tmux','-L',socket,'show-options','-v','-t','manager','status'],env=env,text=True).strip()
+    assert status == 'off', 'tmux status bar must be hidden'
     os.write(first_fd,b'6\n'); until(first_fd,b'Live Monitoring Active')
     second,second_fd=spawn(); until(second_fd,b'Live Monitoring Active')
     assert wait_exit(first)==0, 'first client did not detach cleanly'

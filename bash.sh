@@ -2134,7 +2134,7 @@ open_menu_session() {
     fi
     # Detach other clients (-D) while preserving the session and pane (-A).
     # Other tmux servers are unaffected because we use a dedicated socket.
-    if env -u TMUX tmux -L "$socket" new-session -A -D -s manager "$program" --session-menu; then
+    if env -u TMUX tmux -L "$socket" new-session -A -D -s manager "$program" --session-menu \; set-option -t manager status off; then
         return 0
     fi
     warn "Session baz nashod; menu mamooli baz mishavad. Vaziyat-e tmux ra barrasi konid."
