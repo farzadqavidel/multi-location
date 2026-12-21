@@ -4,9 +4,9 @@ Automated Tor node management engine: many country exits on one server, one SOCK
 country, and — new in V5.0 — **a fixed, quality-ranked exit IP per node** instead of a new IP on
 every connection.
 
-> **V5.0 removes the automatic panel integration** (PasarGuard / Marzban / x-ui API). The engine
-> no longer logs into a panel, no longer clones inbounds, and no longer writes outbounds, routing
-> rules or hosts. It only manages Tor instances and their SOCKS ports.
+> The old PasarGuard / Marzban integration was removed. The current release offers opt-in
+> 3x-ui API management without cloning existing clients or hosts. It only edits its own newly
+> created inbounds, outbounds and routing rules.
 
 ---
 
@@ -70,13 +70,61 @@ node-app --verify SG     # 5 fresh requests through one node, must all return on
 node-app --xui           # ready-to-paste 3x-ui outbounds + routing rules
 ```
 
+### 3x-ui manager (menu 8)
+
+On the **same host**, with a compatible 3x-ui panel (API verified against 3.12.0):
+
+1. Back up the panel using its Backup & Restore function. Enable HTTPS with a
+   trusted certificate whose name matches the panel domain.
+2. In 3x-ui create an **admin API token** under Panel Settings → Security → API
+   Tokens. Do not post the token or put it in shell history.
+3. Run `sudo node-app` → 8 (or `sudo node-app --xui-manage`), enter the panel
+   base URL and paste the token when prompted. The token is not saved.
+4. Select fixed country codes, or `ALL`. The manager previews the changes and
+   asks for confirmation. It creates an empty VLESS/TCP/TLS inbound named with
+   flag and country, a local SOCKS outbound and a matching inbound-tag route.
+   **No clients are created**; add clients through 3x-ui before attempting to
+   connect. Open the chosen TCP inbound ports in the firewall if necessary.
+5. The delete menu removes only objects tracked by this manager; it refuses to
+   delete inbounds containing clients or references modified elsewhere.
+
+The panel API may restart/reload Xray. A private local snapshot of the Xray
+settings and inbounds is saved before changes under
+`/etc/tor/t_sin_nodes/xui-backups` (it may contain sensitive credentials).
+If an API operation partially fails, the manager stops and keeps its state and
+backup; inspect the panel before retrying. Do not edit the panel concurrently
+with a manager operation. Unsupported API shapes, untrusted/invalid certificates,
+existing tag collisions and broad catch-all rules cause a safe refusal. This
+is not a guarantee of compatibility with every 3x-ui release.
+
+### Speed optimizer (menu 9 → 6 / 7 / 8)
+
+A separate temporary Tor process samples exits without replacing the running
+node during discovery. For one candidate, the optimizer compares three 256 KiB
+HTTPS downloads per route (Cloudflare speed endpoint), using median throughput
+and first-byte time. It changes the fixed relay only when measured throughput
+is at least 20% higher and first-byte time no more than 10% worse, the risk
+limit is met, and the new fixed exit verifies. Results depend on the target,
+network, and Tor circuits; this does not guarantee a faster experience or lower
+ping. Failed tests retain the old pin; after a failed live switch the previous
+configuration is restored, with a backup under `optimizer-backups`.
+
+Run once via menu 9 → 6 or `sudo node-app --optimize`. Menu 9 → 7 enables a
+six-hour cron schedule; option 8 disables it. **Optimization changes the public
+IP** when it switches. It uses bandwidth and can fail or skip when the test
+endpoint, Tor, or Onionoo is unreachable. The schedule is not enabled by default.
+The menu and background jobs use a shared lock; keeping the menu open can cause
+scheduled checks to skip. The legacy auto-heal schedule is separate and may also
+change IPs.
+
 Main menu:
 
 ```
 [1] Install Engine & Core Tools        [5] Bulk Add Nodes
 [2] Update System                      [6] View Active Nodes
 [3] Uninstall System                   [7] Edit or Delete Nodes
-[4] Add Location Node (Fixed IP)       [9] Fixed Exit IP Manager
+[4] Add Location Node (Fixed IP)       [8] 3x-ui Manager
+                                       [9] Fixed Exit IP Manager
 ```
 
 `[9] Fixed Exit IP Manager`:

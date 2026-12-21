@@ -1,0 +1,74 @@
+import builtins, copy, json, os, runpy, tempfile, unittest
+from unittest.mock import patch
+from pathlib import Path
+
+source = Path(__file__).resolve().parents[1].joinpath('bash.sh').read_text()
+code = source.split("<<'NODE_APP_XUI_PY'\n", 1)[1].split('\nNODE_APP_XUI_PY\n', 1)[0]
+ns = {'__name__': 'xui_test'}
+exec(compile(code, 'node-app-embedded-xui', 'exec'), ns)
+
+class FakePanel:
+    base='https://panel.example/test'
+    domain='panel.example'
+    def __init__(self):
+        self.cfg={'outbounds':[{'tag':'direct','protocol':'freedom'},{'tag':'blocked','protocol':'blackhole'}], 'routing':{'rules':[{'type':'field','ip':['geoip:private'],'outboundTag':'blocked'}]}}
+        self.items=[]; self.next_id=1
+    def inbounds(self): return copy.deepcopy(self.items)
+    def template(self): return copy.deepcopy(self.cfg),'https://example.com/check'
+    def add(self,ib):
+        ib=copy.deepcopy(ib); ib['id']=self.next_id; self.next_id+=1; self.items.append(ib); return copy.deepcopy(ib)
+    def save(self, config, testurl): self.cfg=copy.deepcopy(config)
+    def delete(self, i): self.items=[ib for ib in self.items if ib['id']!=i]
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.root=self.temp.name; self.path=os.path.join(self.root,'managed.json')
+        self.state={'panel':'https://panel.example/test','countries':{}}
+        self.panel=FakePanel(); self.nodes={'US':{'name':'United States','flag':'🇺🇸','port':9082},'SG':{'name':'Singapore','flag':'🇸🇬','port':9088}}
+    def add(self, codes=('US',)):
+        with patch.dict(ns, {'check_cert':lambda p:('/cert','/key')}), patch.object(builtins,'input',return_value='YES'):
+            ns['add_countries'](self.panel,self.root,self.state,self.path,list(codes),self.nodes)
+    def test_add_two_and_delete_one_preserves_other_settings(self):
+        self.add(('US','SG'))
+        self.assertEqual(len(self.panel.items),2)
+        self.assertEqual(self.panel.items[0]['settings']['clients'],[])
+        self.assertEqual(self.panel.items[0]['streamSettings']['security'],'tls')
+        self.assertEqual([o['tag'] for o in self.panel.cfg['outbounds']],['direct','blocked','node-app-US','node-app-SG'])
+        self.assertEqual(self.panel.cfg['routing']['rules'][0]['outboundTag'],'blocked')
+        self.assertEqual(self.state['countries']['US']['phase'],'complete')
+        with patch.object(builtins,'input',return_value='DELETE'):
+            ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
+        self.assertEqual([x['tag'] for x in self.panel.items],['node-app-in-SG'])
+        self.assertEqual([o['tag'] for o in self.panel.cfg['outbounds']],['direct','blocked','node-app-SG'])
+        self.assertIn('SG',self.state['countries']); self.assertNotIn('US',self.state['countries'])
+    def test_does_not_delete_inbound_with_clients(self):
+        self.add(); self.panel.items[0]['settings']['clients']=[{'id':'test'}]
+        with self.assertRaises(ns['PanelError']): ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
+        self.assertEqual(len(self.panel.items),1)
+    def test_refuses_colliding_tag(self):
+        self.panel.cfg['outbounds'].append({'tag':'node-app-US'})
+        with self.assertRaises(ns['PanelError']): self.add()
+        self.assertEqual(len(self.panel.items),0)
+    def test_refuses_shadow_rule(self):
+        self.panel.cfg['routing']['rules'].append({'type':'field','network':'tcp,udp','outboundTag':'direct'})
+        with self.assertRaises(ns['PanelError']): self.add()
+        self.assertEqual(len(self.panel.items),0)
+    def test_failed_update_records_partial_state(self):
+        def fail(*a): raise ns['PanelError']('simulated failure')
+        self.panel.save=fail
+        with self.assertRaises(ns['PanelError']): self.add()
+        self.assertEqual(len(self.panel.items),1)
+        with open(self.path) as f: self.assertEqual(json.load(f)['countries']['US']['phase'],'inbound-created')
+    def test_traffic_counters_do_not_cause_false_conflict(self):
+        a=[{'id':1,'tag':'test','port':100,'settings':{'clients':[]},'up':1,'down':7,'clientStats':[]}]
+        b=copy.deepcopy(a); b[0]['up']=99; b[0]['clientStats']=[{'up':2}]
+        self.assertEqual(ns['stable_inbounds'](a),ns['stable_inbounds'](b))
+        b[0]['settings']['clients'].append({'id':'new'})
+        self.assertNotEqual(ns['stable_inbounds'](a),ns['stable_inbounds'](b))
+    def test_reject_http(self):
+        with self.assertRaises(ns['PanelError']): ns['Panel']('http://example.com', 'secret')
+    def test_saves_private_state(self):
+        self.add(); self.assertEqual(os.stat(self.path).st_mode & 0o777,0o600)
+
+if __name__=='__main__': unittest.main()

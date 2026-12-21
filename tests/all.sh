@@ -9,5 +9,11 @@ bash "$HERE/sim-e2e.sh" || rc=1
 echo
 bash "$HERE/install-test.sh" || rc=1
 echo
-bash "$HERE/xui-plan.sh" || rc=1
+bash "$HERE/optimizer-decision.sh" || rc=1
+echo
+python3 "$HERE/test_xui_manager.py" || rc=1
+echo
+bash "$HERE/optimizer-test.sh" || rc=1
+echo
+bash "$HERE/pin-rollback.sh" || rc=1
 exit "$rc"

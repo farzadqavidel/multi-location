@@ -190,6 +190,7 @@ relay_meta() {
 relay_alive() {
     local fp=$1 resp
     resp=$(curl -fsS --max-time 25 "${ONIONOO}?type=relay&search=${fp}&fields=fingerprint,running,flags,exit_addresses" 2>/dev/null) || return 2
+    jq -e '(.relays | type) == "array"' <<< "$resp" > /dev/null 2>&1 || return 2
     jq -e --arg fp "$fp" '
         (.relays // []) | map(select(.fingerprint == $fp)) | .[0]
         | (.running == true) and ((.flags // []) | index("BadExit") | not)
@@ -468,28 +469,30 @@ exit_line_for_fps() {
 }
 
 verify_fixed() {
-    local port=$1 expected=$2 i res ip distinct
+    local port=$1 expected=$2 i res ip distinct successes=0
     distinct=""
     for i in 1 2 3; do
         res=$(probe_through "$port" 2>/dev/null) || { warn "verify: darkhast-e $i javab nadad."; continue; }
         ip=${res% *}
+        successes=$((successes + 1))
         case " $distinct " in *" $ip "*) ;; *) distinct+=" $ip" ;; esac
     done
     distinct=${distinct# }
+    [ "$successes" -eq 3 ] || return 1
     [ -z "$distinct" ] && return 1
     [ "$(wc -w <<< "$distinct")" -eq 1 ] && [ "$distinct" = "$expected" ]
 }
 
 # pin_node: tamam-e pipeline (sample -> choose -> pin -> verify -> state)
-pin_node() {
+pin_node_impl() {
     local code=$1 name=$2 port=$3 fps ip risk score nick ranked best line chosen
     local conf datadir
     conf=$(node_conf "$code" "$port"); datadir=$(node_datadir "$code" "$port")
     mkdir -p "$datadir" "$BASE_DIR"
 
     log "Bootstrapping ${code} - ${name} (port ${port}) ..."
-    write_torrc "$code" "$port" "ExitNodes {${code,,}}"
-    start_node "$code" "$port"
+    write_torrc "$code" "$port" "ExitNodes {${code,,}}" || return 1
+    start_node "$code" "$port" || return 1
     if ! wait_socks "$port" 120; then
         err "Tor bala nayamad; log: ${datadir}/notices.log"
         return 1
@@ -518,8 +521,8 @@ pin_node() {
     fi
 
     line=$(exit_line_for_fps "$fps")
-    write_torrc "$code" "$port" "$line"
-    start_node "$code" "$port"
+    write_torrc "$code" "$port" "$line" || return 1
+    start_node "$code" "$port" || return 1
     if ! wait_socks "$port" 120; then
         err "Pas az pin, Tor bala nayamad. Log: ${datadir}/notices.log"
         return 1
@@ -530,12 +533,41 @@ pin_node() {
     else
         warn "IP sabet nashod; agar tor-geoipdb nasb nabashad ya relay daghal bashad in etefagh miyoftad."
         warn "Barresi: apt-get install -y tor-geoipdb"
+        [ "$PIN_MODE" = fixed ] && return 1
     fi
 
-    state_write "$code" "$port" "$ip" "$risk" "$score" "$line" "$fps" "$nick"
+    state_write "$code" "$port" "$ip" "$risk" "$score" "$line" "$fps" "$nick" || return 1
     echo "$ip" > "$(node_ipfile "$code" "$port")" 2>/dev/null || true
     echo "$line" > "$datadir/exit_line.txt" 2>/dev/null || true
     return 0
+}
+
+
+# Re-pinning changes torrc before discovery. Keep the previous config/state
+# and restore it if sampling, startup, verification or state save fails.
+pin_node() {
+    local code=$1 name=$2 port=$3 conf state backup rc=0
+    conf=$(node_conf "$code" "$port"); state=$(node_state "$code" "$port")
+    backup=$(mktemp -d) || return 1
+    [ ! -f "$conf" ] || cp -p "$conf" "$backup/config" || { rm -rf "$backup"; return 1; }
+    [ ! -f "$state" ] || cp -p "$state" "$backup/state" || { rm -rf "$backup"; return 1; }
+    pin_node_impl "$code" "$name" "$port" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        if [ -f "$backup/config" ]; then
+            cp -p "$backup/config" "$conf" || { err "Restore failed; backup: $backup"; return 1; }
+            if [ -f "$backup/state" ]; then
+                cp -p "$backup/state" "$state" || { err "State restore failed; backup: $backup"; return 1; }
+            else rm -f "$state"; fi
+            start_node "$code" "$port" || warn "$code: restored config but restart failed"
+            warn "$code: previous torrc and state restored after failed pin."
+        else
+            stop_node "$code" "$port"
+            rm -f "$conf"
+            if [ -f "$backup/state" ]; then cp -p "$backup/state" "$state" || return 1; else rm -f "$state"; fi
+        fi
+    fi
+    rm -rf "$backup"
+    return "$rc"
 }
 
 unpin_node() {
@@ -576,9 +608,13 @@ background_auto_heal() {
         fi
 
         if [ -n "$fps" ]; then
-            local fp
+            local fp relay_status=0
             fp=$(cut -d, -f1 <<< "$fps")
-            if ! relay_alive "$fp"; then
+            relay_alive "$fp" || relay_status=$?
+            if [ "$relay_status" -eq 2 ]; then
+                warn "$code: relay status unknown (Onionoo unreachable); retaining pin."
+                continue
+            elif [ "$relay_status" -ne 0 ]; then
                 warn "relay-e pin shode ($fp) digar zende nist -> pin-e jadid"
                 PIN_MODE=${PIN_MODE:-fixed}
                 pin_node "$code" "$name" "$port" > /dev/null 2>&1 || warn "pin-e jadid baraye $code shekast khord"
@@ -590,6 +626,8 @@ background_auto_heal() {
                 cur=${res% *}
                 if [ -n "$cur" ] && [ "$cur" = "$state_ip" ]; then
                     ok "$code: ba hamoon pin bargasht ($cur)"
+                elif [ -z "$cur" ]; then
+                    warn "$code: probe failed; retaining pin and retrying later."
                 else
                     warn "$code: IP ba pin nemikhanad -> pin-e jadid"
                     pin_node "$code" "$name" "$port" > /dev/null 2>&1 || warn "pin-e jadid baraye $code shekast khord"
@@ -662,7 +700,7 @@ install_engine() {
     have apt-get || { err "apt-get not found; Debian/Ubuntu is required."; return 1; }
     log "Installing dependencies (existing nodes and settings will be preserved)..."
     apt-get update -qq || { err "apt update failed"; return 1; }
-    apt-get install -y tor tor-geoipdb curl jq nano openssl unzip zip cron || { err "Dependency installation failed"; return 1; }
+    apt-get install -y tor tor-geoipdb curl jq nano openssl unzip zip cron python3 || { err "Dependency installation failed"; return 1; }
     mkdir -p "$BASE_DIR" "$DATA_DIR" "$STATE_DIR" "$CACHE_DIR" "$bin_dir" "$cron_dir" || return 1
     chown -R "$(tor_user):$(tor_user)" "$DATA_DIR" 2>/dev/null || true
     [ -f "$SETTINGS_FILE" ] || save_settings || return 1
@@ -708,7 +746,7 @@ uninstall_engine() {
     apt-get remove --purge -y tor tor-geoipdb
     apt-get autoremove -y
     rm -rf "$BASE_DIR" "$DATA_DIR"
-    rm -f /etc/cron.d/tor_automate_heal /etc/cron.d/node_app_heal /usr/local/bin/node-app
+    rm -f /etc/cron.d/tor_automate_heal /etc/cron.d/node_app_heal /etc/cron.d/node_app_optimize /usr/local/bin/node-app
     ok "Uninstallation complete."
     warn "Age V4.5 inbounds/outbounds/hosts dar panel sakhte bood, anha ra dastan pak konid."
     exit 0
@@ -992,6 +1030,9 @@ exit_manager() {
         echo -e "  ${GREEN}[3]${NC} Namayesh-e relay-pool-e yek keshvar"
         echo -e "  ${GREEN}[4]${NC} Taghir-e tanzimat (fixed / pool, risk, samples)"
         echo -e "  ${RED}[5]${NC} Bargardandan-e yek node be halat-e charkheshi (unpin)"
+        echo -e "  ${GREEN}[6]${NC} Optimize speed now (may change fixed IPs)"
+        echo -e "  ${GREEN}[7]${NC} Enable speed optimizer every 6 hours"
+        echo -e "  ${RED}[8]${NC} Disable speed optimizer schedule"
         echo -e "  ${YELLOW}[0]${NC} Return to Main Menu"
         echo -e "${BLUE}=============================================${NC}"
         local opt; read -r -p "Selected option: " opt
@@ -1018,54 +1059,22 @@ exit_manager() {
                 if pick_node_interactive; then
                     unpin_node "$PIN_CODE" "$PIN_PORT"; sleep 2
                 fi ;;
+            6) optimize_all; read -r -p "Press Enter..." ;;
+            7)
+                warn "This can automatically change fixed IPs and download test data."
+                read -r -p "Type YES to enable: " confirm
+                if [ "$confirm" = YES ]; then
+                    printf '%s\n' '15 */6 * * * root /usr/local/bin/node-app --optimize >> /var/log/node-app-optimize.log 2>&1' > /etc/cron.d/node_app_optimize
+                    chmod 644 /etc/cron.d/node_app_optimize
+                    ok "Optimizer scheduled; cron must be running."
+                fi ;;
+            8) rm -f /etc/cron.d/node_app_optimize; ok "Optimizer schedule disabled."; sleep 1 ;;
             0) return ;;
         esac
     done
 }
 
-# ================= 3X-UI CONFIGURATION PLANNING =================
-# Pure builder only: it does not connect to or modify a panel. Ports and tags
-# MUST be checked against both the panel and the OS before applying this plan.
-xui_build_plan() {
-    local code=${1^^} name=$2 socks_port=$3 inbound_port=$4 cert=$5 key=$6 domain=$7
-    [[ "$code" =~ ^[A-Z]{2}$ ]] && [ -n "${EMOJIS[$code]:-}" ] || return 1
-    [[ "$socks_port" =~ ^[0-9]{1,5}$ && "$inbound_port" =~ ^[0-9]{1,5}$ ]] || return 1
-    (( 10#$socks_port >= 1 && 10#$socks_port <= 65535 && 10#$inbound_port >= 1 && 10#$inbound_port <= 65535 )) || return 1
-    [ "$socks_port" != "$inbound_port" ] && [ -n "$cert" ] && [ -n "$key" ] && [ -n "$domain" ] || return 1
-    jq -n --arg code "$code" --arg name "$name" --arg flag "${EMOJIS[$code]}" \
-      --argjson socks "$((10#$socks_port))" --argjson port "$((10#$inbound_port))" \
-      --arg cert "$cert" --arg key "$key" --arg domain "$domain" '
-      {code:$code,
-       inbound:{remark:($flag + " " + $name), enable:true, listen:"", port:$port,
-         protocol:"vless", tag:("node-app-in-" + $code),
-         settings:{clients:[], decryption:"none"},
-         streamSettings:{network:"tcp", security:"tls", tlsSettings:{serverName:$domain,
-           certificates:[{certificateFile:$cert,keyFile:$key}]}}, sniffing:{enabled:false}},
-       outbound:{tag:("node-app-" + $code),protocol:"socks",
-         settings:{servers:[{address:"127.0.0.1",port:$socks}]}},
-       rule:{type:"field",inboundTag:["node-app-in-" + $code],outboundTag:("node-app-" + $code)}}'
-}
-
-# Preview a merge only. Never overwrite another outbound, inbound tag or rule.
-# Reject unconditional earlier rules instead of silently creating unreachable routing.
-xui_plan_merge() {
-    local config=$1 plan=$2
-    jq -e --argjson p "$plan" '
-      if ((.outbounds | type) != "array") or ((.routing.rules | type) != "array") then
-        error("unsupported Xray template")
-      elif any(.outbounds[]; .tag == $p.outbound.tag) then error("outbound tag collision")
-      elif any(.routing.rules[]; ((.inboundTag // []) | index($p.inbound.tag)) != null) then error("inbound tag already used")
-      elif any(.routing.rules[]; ((.inboundTag // []) | length) == 0 and
-        ((.domain // []) | length) == 0 and ((.ip // []) | length) == 0 and
-        (.port // "") == "" and (.sourcePort // "") == "" and
-        ((.source // []) | length) == 0 and ((.user // []) | length) == 0 and
-        ((.protocol // []) | length) == 0 and (.attrs // "") == "" and
-        true) then error("an existing broad rule may shadow this rule")
-      else .outbounds += [$p.outbound] | .routing.rules += [$p.rule] end
-    ' <<< "$config"
-}
-
-# Median helpers for the future isolated speed optimiser. A decision is never
+# Median helpers for the isolated speed optimiser. A decision is never
 # sufficient by itself to replace a pin: a successful live verification and
 # rollback mechanism are also required.
 optimizer_is_better() {
@@ -1078,6 +1087,425 @@ optimizer_is_better() {
       else ($a.latency | med) as $al | ($b.latency | med) as $bl |
            ($a.throughput | med) as $at | ($b.throughput | med) as $bt |
            ($bt >= $at * 1.20 and $bl <= $al * 1.10) end'
+}
+
+# Embedded 3x-ui manager; credentials remain in memory and never go on argv.
+xui_manage() {
+    check_root
+    have python3 && have jq && have openssl || { err "python3, jq, openssl required"; return 1; }
+    local idx code name port nodes='[]'
+    for idx in "${ORDER[@]}"; do
+        IFS=':' read -r code name port <<< "${NODES[$idx]}"
+        nodes=$(jq -c --arg code "$code" --arg name "$name" --arg flag "${EMOJIS[$code]}" --argjson port "$port" '. + [{code:$code,name:$name,flag:$flag,port:$port}]' <<< "$nodes") || return 1
+    done
+    NODE_APP_BASE="$BASE_DIR" NODE_APP_STATE="$STATE_DIR" NODE_APP_NODES="$nodes" python3 - <<'NODE_APP_XUI_PY'
+import copy, fcntl, getpass, json, os, re, socket, ssl, subprocess, sys, tempfile, time
+import urllib.error, urllib.parse, urllib.request
+
+class PanelError(Exception): pass
+
+def obj(value):
+    return json.loads(value) if isinstance(value, str) else value
+
+def require(result):
+    if not isinstance(result, dict) or result.get('success') is not True:
+        raise PanelError('Panel rejected request: ' + str(result.get('msg', 'invalid response') if isinstance(result, dict) else 'invalid response'))
+    return result.get('obj')
+
+class Panel:
+    def __init__(self, url, token):
+        u = urllib.parse.urlsplit(url.strip())
+        if u.scheme != 'https' or not u.hostname or u.username or u.password or u.query or u.fragment:
+            raise PanelError('Use an HTTPS panel base URL, without /panel, credentials or query.')
+        self.base = url.rstrip('/')
+        if u.path.rstrip('/').endswith('/panel'):
+            self.base = self.base[:-6].rstrip('/')
+        self.domain = u.hostname
+        self.token = token
+        self.opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl.create_default_context()), NoRedirect())
+    def call(self, endpoint, data=None):
+        url = self.base + '/panel/api/' + endpoint
+        headers = {'Authorization': 'Bearer ' + self.token, 'Accept':'application/json', 'X-Requested-With':'XMLHttpRequest'}
+        if data is not None:
+            headers['Content-Type']='application/x-www-form-urlencoded'
+            data = urllib.parse.urlencode(data).encode()
+        request = urllib.request.Request(url, data=data, headers=headers)
+        try:
+            with self.opener.open(request, timeout=35) as response:
+                raw = response.read(8*1024*1024+1)
+                if len(raw) > 8*1024*1024: raise PanelError('Panel response too large')
+                return require(json.loads(raw))
+        except (urllib.error.URLError, ValueError, OSError) as exc:
+            raise PanelError('Panel request failed (' + type(exc).__name__ + '); check address, TLS and API token.') from exc
+    def inbounds(self):
+        result = obj(self.call('inbounds/list'))
+        if not isinstance(result, list): raise PanelError('Unsupported inbound API response')
+        return result
+    def template(self):
+        wrapper = obj(self.call('xray/', {}))
+        if not isinstance(wrapper,dict) or 'xraySetting' not in wrapper: raise PanelError('Unsupported Xray template API response')
+        config = obj(wrapper['xraySetting'])
+        if not isinstance(config,dict) or not isinstance(config.get('outbounds'),list) or not isinstance(config.get('routing',{}).get('rules'),list):
+            raise PanelError('Unsupported Xray configuration shape')
+        return config, wrapper.get('outboundTestUrl','')
+    def save(self, config, testurl):
+        self.call('xray/update', {'xraySetting':json.dumps(config,ensure_ascii=False), 'outboundTestUrl':testurl})
+    def add(self, inbound):
+        data = {k: json.dumps(v,ensure_ascii=False) if isinstance(v,(dict,list)) else str(v).lower() if isinstance(v,bool) else str(v) for k,v in inbound.items()}
+        result = obj(self.call('inbounds/add',data))
+        if not isinstance(result,dict) or not isinstance(result.get('id'),int): raise PanelError('Panel did not return the created inbound ID; inspect panel manually')
+        return result
+    def delete(self, ident): self.call('inbounds/del/'+str(ident), {})
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise PanelError('Panel redirected request; verify the base path. No token was forwarded.')
+
+def check_cert(panel):
+    files = obj(panel.call('server/getWebCertFiles'))
+    if not isinstance(files,dict): raise PanelError('Certificate API is not supported')
+    cert, key = files.get('webCertFile',''), files.get('webKeyFile','')
+    if not cert or not key or not os.path.isfile(cert) or not os.path.isfile(key):
+        raise PanelError('Panel certificate/key paths are missing or inaccessible on this server')
+    def openssl(*args):
+        result = subprocess.run(['openssl',*args],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,check=False)
+        if result.returncode: raise PanelError('TLS certificate or key validation failed')
+        return result.stdout
+    openssl('x509','-in',cert,'-noout','-checkend','86400','-checkhost',panel.domain)
+    cp = openssl('x509','-in',cert,'-pubkey','-noout')
+    kp = openssl('pkey','-in',key,'-pubout')
+    if cp != kp: raise PanelError('Panel TLS key does not match certificate')
+    return cert,key
+
+def broad(rule):
+    keys=('inboundTag','domain','ip','port','sourcePort','source','user','protocol','attrs')
+    return not any(rule.get(k) for k in keys)
+
+def build(code, name, flag, socks, port, domain, cert, key):
+    itag, otag = 'node-app-in-'+code, 'node-app-'+code
+    inbound={'remark':flag+' '+name,'enable':True,'listen':'','port':port,'protocol':'vless','tag':itag,
+             'settings':{'clients':[],'decryption':'none'},
+             'streamSettings':{'network':'tcp','security':'tls','tcpSettings':{'header':{'type':'none'}},
+                               'tlsSettings':{'serverName':domain,'certificates':[{'certificateFile':cert,'keyFile':key}]}},
+             'sniffing':{'enabled':False}}
+    outbound={'tag':otag,'protocol':'socks','settings':{'servers':[{'address':'127.0.0.1','port':socks}]}}
+    rule={'type':'field','inboundTag':[itag],'outboundTag':otag}
+    return inbound,outbound,rule
+
+def alloc_port(reserved):
+    for port in range(20000,60000):
+        if port in reserved: continue
+        try:
+            with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as sock:
+                sock.bind(('0.0.0.0',port))
+            reserved.add(port)
+            return port
+        except OSError: continue
+    raise PanelError('No free TCP port in 20000..59999')
+
+def atomic(path, data):
+    os.makedirs(os.path.dirname(path),mode=0o700,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix='.node-app-',dir=os.path.dirname(path),text=True)
+    try:
+        with os.fdopen(fd,'w') as f:
+            os.fchmod(f.fileno(),0o600); json.dump(data,f,ensure_ascii=False,indent=2); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+
+def backup(root, config, inbounds):
+    folder=os.path.join(root,'xui-backups'); os.makedirs(folder,mode=0o700,exist_ok=True)
+    path=os.path.join(folder,time.strftime('%Y%m%d-%H%M%S')+'-'+str(time.time_ns())+'.json')
+    atomic(path,{'xray':config,'inbounds':inbounds})
+    print('Backup:',path)
+
+def fixed_nodes():
+    base=os.environ['NODE_APP_BASE']; nodes=json.loads(os.environ['NODE_APP_NODES'])
+    result={}
+    for n in nodes:
+        code=n['code']; port=n['port']; path=os.path.join(os.environ.get('NODE_APP_STATE',os.path.join(base,'state')),f'node_{code}_{port}.json'); conf=os.path.join(base,f'node_{code}_{port}.conf')
+        try:
+            with open(path) as f: st=json.load(f)
+            with open(conf) as f: cfg=f.read()
+            fps=st['fingerprints']; ip=st['exit_ip']
+            if len(fps)!=1 or not re.fullmatch('[A-Fa-f0-9]{40}',fps[0]) or not ip: continue
+            if not re.search(r'^ExitNodes\s+\$'+fps[0]+r'\s*$',cfg,re.M): continue
+            if not re.search(r'^StrictNodes\s+1\s*$',cfg,re.M): continue
+            try:
+                with socket.create_connection(('127.0.0.1',port),timeout=1): pass
+            except OSError: continue
+            result[code]=n
+        except (OSError, ValueError, KeyError, TypeError): continue
+    return result
+
+def stable_inbounds(items):
+    # Traffic counters change continuously and are not configuration edits.
+    keys=('id','tag','port','protocol','enable','settings','streamSettings')
+    return sorted([{k:obj(i.get(k)) if k in ('settings','streamSettings') and i.get(k) is not None else i.get(k) for k in keys} for i in items], key=lambda i: i.get('id') or 0)
+
+def get_choices(prompt, options):
+    print('Available: '+', '.join(sorted(options)))
+    raw=input(prompt+' (codes separated by spaces, ALL, or empty to cancel): ').strip().upper()
+    if not raw: return []
+    chosen=sorted(options) if raw=='ALL' else list(dict.fromkeys(re.split(r'[ ,]+',raw)))
+    if any(code not in options for code in chosen): raise PanelError('Unknown/unavailable country; no changes made')
+    return chosen
+
+def load_state(path, panel):
+    if not os.path.exists(path): return {'panel':panel.base,'countries':{}}
+    with open(path) as f: state=json.load(f)
+    if state.get('panel') != panel.base or not isinstance(state.get('countries'),dict):
+        raise PanelError('State belongs to another panel or is invalid; no changes made')
+    return state
+
+def add_countries(panel, root, state, path, codes, nodes):
+    if not codes: return
+    ins=panel.inbounds(); config,testurl=panel.template(); cert,key=check_cert(panel)
+    if any(broad(x) for x in config['routing']['rules']): raise PanelError('Existing broad routing rule may shadow new rules; no changes made')
+    tags={x.get('tag') for x in ins}; outs={x.get('tag') for x in config['outbounds']}
+    used={x.get('port') for x in ins if isinstance(x.get('port'),int)}
+    plans=[]
+    for c in codes:
+        if c in state['countries'] or 'node-app-in-'+c in tags or 'node-app-'+c in outs: raise PanelError('Already managed or conflicting tag: '+c)
+        n=nodes[c]; p=alloc_port(used); plans.append((c,build(c,n['name'],n['flag'],n['port'],p,panel.domain,cert,key)))
+    if not plans: return
+    for c,(ib,_,_) in plans: print(c, 'inbound',ib['port'],'-> SOCKS',nodes[c]['port'])
+    print('Xray settings may reload/restart. These inbounds contain no clients.')
+    if input('Type YES to apply: ') != 'YES': print('Cancelled'); return
+    backup(root,config,ins)
+    # Refuse concurrent external edits, rather than overwrite them.
+    fresh,_=panel.template()
+    if fresh != config or stable_inbounds(panel.inbounds())!=stable_inbounds(ins): raise PanelError('Panel changed during confirmation; retry')
+    for code,(ib,out,rule) in plans:
+        result=panel.add(ib); ident=result['id']
+        if result.get('tag') != ib['tag']:
+            raise PanelError(f'{code}: panel returned unexpected tag for inbound {ident}; inspect panel manually')
+        state['countries'][code]={'id':ident,'inboundTag':ib['tag'],'outboundTag':out['tag'],'port':ib['port'],'phase':'inbound-created'}
+        atomic(path,state)
+        new=copy.deepcopy(config); new['outbounds'].append(out); new['routing']['rules'].append(rule)
+        try:
+            fresh,_=panel.template()
+            if fresh != config: raise PanelError('Xray template changed; refusing to overwrite')
+            panel.save(new,testurl)
+            actual,_=panel.template()
+            if actual != new: raise PanelError('Xray update not confirmed')
+        except Exception as exc:
+            raise PanelError(f'{code}: inbound {ident} created; update may be partial. State and backup retained; inspect panel before retry. {exc}') from exc
+        state['countries'][code]['phase']='complete'; atomic(path,state); config=new
+        print(code,'added')
+
+def del_countries(panel, root, state, path, codes):
+    if not codes: return
+    ins=panel.inbounds(); config,testurl=panel.template()
+    byid={x.get('id'):x for x in ins}
+    for c in codes:
+        rec=state['countries'][c]; inbound=byid.get(rec['id'])
+        if inbound is None or inbound.get('tag')!=rec['inboundTag']: raise PanelError(c+': managed inbound is missing or changed; refusing deletion')
+        settings=obj(inbound.get('settings') or {})
+        if not isinstance(settings,dict) or settings.get('clients') or inbound.get('clientStats'): raise PanelError(c+': inbound contains clients or invalid settings; refusing deletion')
+        expected=[r for r in config['routing']['rules'] if r.get('inboundTag')==[rec['inboundTag']] and r.get('outboundTag')==rec['outboundTag']]
+        if len(expected)!=1: raise PanelError(c+': managed route missing or modified; refusing deletion')
+        if any(rec['outboundTag']==r.get('outboundTag') and r not in expected for r in config['routing']['rules']): raise PanelError(c+': outbound used by another route')
+        if len([o for o in config['outbounds'] if o.get('tag')==rec['outboundTag']])!=1: raise PanelError(c+': outbound missing or ambiguous')
+        def countref(value, tag):
+            if isinstance(value, dict): return sum(countref(v,tag) for v in value.values())
+            if isinstance(value, list): return sum(countref(v,tag) for v in value)
+            return int(isinstance(value,str) and value==tag)
+        if countref(config,rec['outboundTag'])!=2 or countref(config,rec['inboundTag'])!=1:
+            raise PanelError(c+': managed tags have additional references')
+    print('Delete managed inbounds/outbounds/routes:',', '.join(codes))
+    if input('Type DELETE to confirm: ') != 'DELETE': print('Cancelled'); return
+    backup(root,config,ins)
+    fresh,_=panel.template()
+    if fresh != config or stable_inbounds(panel.inbounds())!=stable_inbounds(ins): raise PanelError('Panel changed during confirmation; retry')
+    for c in codes:
+        rec=state['countries'][c]; new=copy.deepcopy(config)
+        new['routing']['rules']=[r for r in new['routing']['rules'] if not (r.get('inboundTag')==[rec['inboundTag']] and r.get('outboundTag')==rec['outboundTag'])]
+        new['outbounds']=[o for o in new['outbounds'] if o.get('tag')!=rec['outboundTag']]
+        fresh,_=panel.template()
+        if fresh!=config: raise PanelError('Xray template changed; refusing to overwrite')
+        panel.save(new,testurl)
+        actual,_=panel.template()
+        if actual!=new: raise PanelError('Xray update not confirmed; inspect panel and backup')
+        rec['phase']='route-removed'; atomic(path,state)
+        now={i.get('id'):i for i in panel.inbounds()}.get(rec['id'])
+        if not now or now.get('tag')!=rec['inboundTag'] or obj(now.get('settings') or {}).get('clients') or now.get('clientStats'):
+            raise PanelError(c+': inbound changed after route removal; inspect panel and backup')
+        panel.delete(rec['id']); del state['countries'][c]; atomic(path,state); config=new
+        print(c,'deleted')
+
+def main():
+    root=os.environ['NODE_APP_BASE']; os.makedirs(root,mode=0o700,exist_ok=True)
+    lock=open(os.path.join(root,'xui.lock'),'w'); fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    print('3x-ui manager: same host only, HTTPS and admin API token required.')
+    url=input('Panel URL (https://domain:port/base-path): ').strip()
+    token=getpass.getpass('3x-ui admin API token (not saved): ').strip()
+    if not token: raise PanelError('Token is empty')
+    panel=Panel(url,token); panel.inbounds()
+    path=os.path.join(root,'xui-managed.json'); state=load_state(path,panel)
+    while True:
+        print('\n[1] Add fixed countries  [2] Delete managed countries  [3] List managed  [0] Back')
+        action=input('Choice: ').strip()
+        if action=='0': return
+        if action=='1':
+            nodes=fixed_nodes(); codes=get_choices('Add',nodes); add_countries(panel,root,state,path,codes,nodes)
+        elif action=='2':
+            codes=get_choices('Delete',state['countries']); del_countries(panel,root,state,path,codes)
+        elif action=='3':
+            print(json.dumps(state['countries'],indent=2,ensure_ascii=False))
+
+if __name__ == '__main__':
+    try:
+        # Python source comes from a heredoc, so menu input must use the tty.
+        sys.stdin = open('/dev/tty', 'r', encoding='utf-8')
+        main()
+    except (PanelError, OSError, ValueError, EOFError, KeyboardInterrupt) as exc:
+        print('\nStopped:',str(exc),file=sys.stderr); sys.exit(1)
+NODE_APP_XUI_PY
+}
+
+# ================= ISOLATED SPEED OPTIMIZER =================
+# Test traffic uses 3 x 256 KiB downloads per route. A Tor test instance is
+# isolated from live nodes; no active config is touched until comparison passes.
+optimizer_metrics() {
+    local port=$1 i cred row lat speed size result='[]'
+    for i in 1 2 3; do
+        cred="u${RANDOM}${RANDOM}:p${RANDOM}${RANDOM}"
+        row=$(curl -fsS --max-time 35 --connect-timeout 20 \
+            --socks5-hostname "127.0.0.1:$port" --proxy-user "$cred" \
+            -o /dev/null -w '%{time_starttransfer} %{speed_download} %{size_download}' \
+            'https://speed.cloudflare.com/__down?bytes=262144' 2>/dev/null) || return 1
+        read -r lat speed size <<< "$row"
+        [[ "$lat" =~ ^[0-9]+([.][0-9]+)?$ && "$speed" =~ ^[0-9]+([.][0-9]+)?$ && "$size" =~ ^[0-9]+$ ]] || return 1
+        [ "$size" -ge 131072 ] || return 1
+        lat=$(awk -v x="$lat" 'BEGIN {printf "%.0f", x * 1000}')
+        [ "$lat" -gt 0 ] || return 1
+        result=$(jq -c --argjson l "$lat" --argjson s "$speed" '. + [{latency:$l,throughput:$s}]' <<< "$result") || return 1
+    done
+    jq -c '{latency:map(.latency),throughput:map(.throughput)}' <<< "$result"
+}
+
+optimizer_temp_start() {
+    local dir=$1 port=$2 line=$3 user conf
+    user=$(tor_user); conf="$dir/torrc"
+    mkdir -p "$dir/data" || return 1
+    render_torrc "$port" "$line" 127.0.0.1 "$dir/data" > "$conf" || return 1
+    echo "PidFile $dir/tor.pid" >> "$conf"
+    chown -R "$user:$user" "$dir" || return 1
+    # Root opens the diagnostic log intentionally.
+    # shellcheck disable=SC2024
+    sudo -u "$user" tor -f "$conf" > "$dir/start.log" 2>&1 || return 1
+    [ -s "$dir/tor.pid" ] || return 1
+    ( PROBE_TIMEOUT=10; wait_socks "$port" 6 )
+}
+
+optimizer_temp_stop() {
+    local dir=$1 pid i
+    if [ -s "$dir/tor.pid" ]; then
+        read -r pid < "$dir/tor.pid"
+        if [[ "$pid" =~ ^[0-9]+$ ]]; then
+            kill "$pid" 2>/dev/null || true
+            for i in 1 2 3 4 5 6 7 8 9 10; do
+                kill -0 "$pid" 2>/dev/null || break
+                sleep 0.5
+            done
+            kill -0 "$pid" 2>/dev/null && { warn "Temporary Tor process did not exit (pid $pid)"; return 1; }
+        fi
+        rm -f "$dir/tor.pid"
+    fi
+}
+
+optimizer_free_port() {
+    python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'
+}
+
+optimizer_verify_three() {
+    local port=$1 expected=$2 res i
+    for i in 1 2 3; do
+        res=$(probe_through "$port") || return 1
+        [ "${res% *}" = "$expected" ] || return 1
+    done
+}
+
+optimizer_restore() {
+    local code=$1 port=$2 conf=$3 state=$4 backup=$5
+    cp -p "$backup/config" "$conf" || { err "$code: could not restore torrc from $backup"; return 1; }
+    cp -p "$backup/state" "$state" || { err "$code: could not restore state from $backup"; return 1; }
+    start_node "$code" "$port"
+    warn "$code: old configuration restored; verify with node-app --doctor."
+}
+
+optimize_one() (
+    local code=$1 name=$2 port=$3 conf state oldip oldfps oldhash pool tmp probeport samples candidate fp risk
+    local base_metrics new_metrics line oldrisk newscore nick backup metadata
+    conf=$(node_conf "$code" "$port"); state=$(node_state "$code" "$port")
+    [ -f "$conf" ] && [ -s "$state" ] || return 1
+    oldip=$(state_get "$code" "$port" exit_ip) || return 1
+    oldfps=$(state_get "$code" "$port" fingerprints) || return 1
+    [[ "$oldfps" =~ ^[A-Fa-f0-9]{40}$ ]] || { warn "$code: not a single pinned exit, skipping"; return 1; }
+    grep -Fxq "ExitNodes \$$oldfps" "$conf" && grep -Fxq 'StrictNodes 1' "$conf" || return 1
+    oldhash=$(sha256sum "$conf" "$state") || return 1
+    optimizer_verify_three "$port" "$oldip" || { warn "$code: current pin not healthy; skipping speed test"; return 1; }
+    log "$code: measuring current route (3 downloads)..."
+    base_metrics=$(optimizer_metrics "$port") || { warn "$code: current speed measurement failed"; return 1; }
+    pool=$(pool_fetch "$code") || return 1
+    tmp=$(mktemp -d) || return 1
+    trap 'if optimizer_temp_stop "$tmp"; then rm -rf "$tmp"; else warn "Temporary Tor files retained at $tmp"; fi' EXIT
+    probeport=$(optimizer_free_port) || return 1
+    log "$code: sampling exits using an isolated Tor process..."
+    optimizer_temp_start "$tmp" "$probeport" "ExitNodes {${code,,}}" || { warn "$code: isolated Tor bootstrap failed"; return 1; }
+    samples=$(sample_exits "$probeport" "$PROBE_SAMPLES")
+    candidate=$(sort -n -k2,2 <<< "$samples" | awk -F'\t' -v old="$oldip" 'NF >= 2 && $1 != old { print $1; exit }')
+    [ -n "$candidate" ] || { warn "$code: no alternative sampled"; return 1; }
+    fp=$(relay_fp_for_ip "$pool" "$candidate")
+    [[ "$fp" =~ ^[A-Fa-f0-9]{40}$ ]] || { warn "$code: candidate relay not verified"; return 1; }
+    metadata=$(relay_meta "$pool" "$fp")
+    [ -n "$metadata" ] || { warn "$code: candidate is not an eligible running relay"; return 1; }
+    risk=$(risk_of_ip "$candidate")
+    [[ "$risk" =~ ^[0-9]+$ ]] && [ "$risk" -le "$RISK_MAX" ] || { warn "$code: candidate exceeds risk limit"; return 1; }
+    optimizer_temp_stop "$tmp" || return 1
+    optimizer_temp_start "$tmp" "$probeport" "ExitNodes \$$fp" || return 1
+    optimizer_verify_three "$probeport" "$candidate" || { warn "$code: candidate pin verification failed"; return 1; }
+    log "$code: measuring candidate route (3 downloads)..."
+    new_metrics=$(optimizer_metrics "$probeport") || { warn "$code: candidate speed measurement failed"; return 1; }
+    optimizer_verify_three "$probeport" "$candidate" || return 1
+    if ! optimizer_is_better "$base_metrics" "$new_metrics" >/dev/null; then
+        log "$code: candidate did not meet improvement threshold; current pin retained."
+        return 0
+    fi
+    [ "$(sha256sum "$conf" "$state")" = "$oldhash" ] || { warn "$code: configuration changed during test; skipping"; return 1; }
+    optimizer_verify_three "$port" "$oldip" || return 1
+    mkdir -p "$BASE_DIR/optimizer-backups" || return 1
+    backup=$(mktemp -d "$BASE_DIR/optimizer-backups/${code}.XXXXXXXX") || return 1
+    cp -p "$conf" "$backup/config" && cp -p "$state" "$backup/state" || return 1
+    line=$(exit_line_for_fps "$fp")
+    warn "$code: faster candidate $candidate selected; IP will change."
+    write_torrc "$code" "$port" "$line"
+    start_node "$code" "$port"
+    if ! wait_socks "$port" 90 || ! optimizer_verify_three "$port" "$candidate"; then
+        optimizer_restore "$code" "$port" "$conf" "$state" "$backup"
+        return 1
+    fi
+    oldrisk=$risk
+    newscore=0
+    nick=$(cut -f2 <<< "$metadata"); nick=${nick:-unknown}
+    if ! PIN_MODE=fixed state_write "$code" "$port" "$candidate" "$oldrisk" "$newscore" "$line" "$fp" "$nick"; then
+        optimizer_restore "$code" "$port" "$conf" "$state" "$backup"
+        return 1
+    fi
+    echo "$candidate" > "$(node_ipfile "$code" "$port")" 2>/dev/null || true
+    echo "$line" > "$(node_datadir "$code" "$port")/exit_line.txt" 2>/dev/null || true
+    ok "$code: fixed to $candidate; previous configuration: $backup"
+)
+
+optimize_all() {
+    local idx code name port
+    load_settings
+    for idx in "${ORDER[@]}"; do
+        IFS=':' read -r code name port <<< "${NODES[$idx]}"
+        [ -f "$(node_conf "$code" "$port")" ] || continue
+        optimize_one "$code" "$name" "$port" || warn "$code: optimization skipped or failed."
+    done
 }
 
 # ================= DIAGNOSTICS (doctor / verify) =================
@@ -1236,10 +1664,20 @@ cmd_xui() {
 }
 
 # ================= MAIN =================
+lock_node_operations() {
+    # Interactive menus and background jobs share this lock, so they cannot
+    # rewrite the same Tor config concurrently. Non-root read-only use skips it.
+    [ "${EUID}" -eq 0 ] || return 0
+    have flock || { err "flock is required"; return 1; }
+    exec 9>"${NODE_APP_LOCK_FILE:-/run/lock/node-app.lock}" || return 1
+    flock -n 9 || { warn "Another node-app operation is running; try again later."; return 1; }
+}
+
 main() {
     case "${1:-}" in
         --install) install_engine || exit 1; return 0 ;;
-        --auto-heal) shift; background_auto_heal ;;
+        --auto-heal) lock_node_operations || exit 1; shift; background_auto_heal ;;
+        --optimize) check_root; lock_node_operations || exit 1; optimize_all; exit $? ;;
         --pin)
             load_settings
             local cc=${2:-}
@@ -1251,6 +1689,7 @@ main() {
             done
             [ "$found" -eq 0 ] && { err "Keshvar-e $cc poshtibani nemishavad."; exit 1; }
             check_root
+            lock_node_operations || exit 1
             pin_node "$code" "$name" "$port"
             exit $? ;;
         --verify)
@@ -1259,6 +1698,7 @@ main() {
         --doctor)
             check_root; load_settings
             draw_header; cmd_doctor; exit $? ;;
+        --xui-manage) xui_manage; exit $? ;;
         --xui)
             check_root; load_settings
             draw_header; cmd_xui; exit $? ;;
@@ -1274,11 +1714,14 @@ node-app (fixed exits)
   node-app --verify SG    # aya IP-e in node vaghean sabet ast? (5 darkhast)
   node-app --doctor       # barrasi-e hame-ye node-ha: FIXED / CHURNING / MISMATCH / BROKEN
   node-app --xui          # JSON-e amade-ye outbound + routing baraye 3x-ui
+  node-app --xui-manage   # manage 3x-ui via API
   node-app --auto-heal    # baraye cron
+  node-app --optimize     # isolated speed tests; may change fixed IPs
 EOF
             exit 0 ;;
     esac
 
+    lock_node_operations || exit 1
     load_settings
     while true; do
         draw_header
@@ -1298,6 +1741,7 @@ EOF
         echo -e "  ${GREEN}[6]${NC} ${WHITE}»${NC} View Active Nodes"
         echo -e "  ${GREEN}[7]${NC} ${WHITE}»${NC} Edit or Delete Nodes"
         echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}"
+        echo -e "  ${YELLOW}[8]${NC} ${WHITE}»${NC} 3x-ui Manager"
         echo -e "  ${YELLOW}[9]${NC} ${WHITE}»${NC} Fixed Exit IP Manager"
         echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}"
         echo -e "  ${RED}[0]${NC} ${WHITE}»${NC} Exit Program"
@@ -1312,7 +1756,7 @@ EOF
             5) bulk_add_nodes ;;
             6) view_active_nodes ;;
             7) edit_delete_nodes ;;
-            8) warn "In option dar V5.0 hazf shod; port-ha dar NODES table-e script hast."; sleep 2 ;;
+            8) xui_manage; read -r -p "Press Enter..." ;;
             9) exit_manager ;;
             0) clear; exit 0 ;;
             *) ;;

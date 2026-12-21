@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — 3x-ui and speed optimizer
+
+- Add token-authenticated 3x-ui management with TLS, tracked objects, pre-change backups and explicit confirmation.
+- Add opt-in isolated speed testing with conservative median thresholds and rollback.
+- Restore previous pin configuration on failed re-pin; retain pins when relay status is unavailable.
+- Add simulated integration and rollback tests.
+
 ## Unreleased — node-app
 
 - Combined installation and application in `bash.sh`; command is `node-app`.
