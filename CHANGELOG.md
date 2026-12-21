@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — speed-tested pin selection
+
+- Benchmark up to three eligible sampled exits using isolated Tor processes, three 1 MiB downloads and IP verification before and after testing.
+- Rank by median throughput; reject invalid tests and exits above the configured risk limit. Roll back rather than pin an untested exit.
+
 ## Unreleased — bounded Tor startup wait
 
 - Bound Tor readiness checks by elapsed time, including network probe time, and report interactive waiting progress.

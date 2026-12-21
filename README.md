@@ -16,7 +16,7 @@ every connection.
 |---|---|---|
 | Exit IP | `ExitNodes {cc}` — Tor picks a **new relay per circuit**, so the IP changes on every connection | samples real exits, scores them, then pins the fingerprint: `ExitNodes $FP` + `StrictNodes 1` → **one stable IP** |
 | IP quality | `api.ipapi.is` `abuser_score` — **the free tier returns no such field**, so `grep High` never matched and every IP was accepted | risk from **stopforumspam** (free, no key) + **DNSBL**, plus Tor flags, consensus weight, uptime and measured latency |
-| Selection | first IP that answered, up to 3 retries | up to *N* sampled exits ranked by `score`, best one pinned, best-of-`/24` kept distinct for pool mode |
+| Selection | first IP that answered, up to 3 retries | up to *N* sampled exits pre-ranked by `score`; eligible candidates are benchmarked on isolated Tor instances before pinning |
 | Panel | option 9 = PasarGuard API (login, core upload, hosts, xray restart) | option 9 = **Fixed Exit IP Manager** (pin / re-pin / inspect) |
 | Auto-heal | restarted the instance, accepting whatever IP came | checks the pin first; may re-pin after a failed probe or relay check |
 | SOCKS | `0.0.0.0` | `127.0.0.1` by default (`SOCKS_BIND`); IPv6 disabled in the client |
@@ -182,12 +182,12 @@ Avoid suspending an active operation with Ctrl-Z, as it can continue holding its
 When you add a node the engine prints what it measured and what it pinned:
 
 ```
-[*] Sample-giri az 12 exit-e DE ...
+[*] Sampling 12 exits for DE ...
+[*] DE: testing exit 1/3 (84.200.1.5; 3 x 1 MiB downloads)...
+[*] DE: 84.200.1.5 median download 19.00 Mbps; latency 110 ms.
     exit IP           fingerprint   risk  lat    cw       relay
     84.200.1.5        AAAAAAAAAAAA  0     13ms   30000    CleanExit
-    185.220.100.242   9454F82D47EB  64    11ms   190000   F3Netze
-    31.25.11.143      14FD4C1682DE  92    13ms   220000   MixingExRelay
-[+] IP-e sabet ta'id shod: 84.200.1.5  (CleanExit)
+[+] Fixed IP verified: 84.200.1.5  (CleanExit)
 ```
 
 ---
@@ -216,9 +216,18 @@ When you add a node the engine prints what it measured and what it pinned:
      (every Tor exit is listed somewhere — that is expected), a listing without `torexit` costs 80 %;
    - `+10` when `frequency > 200`, `+25` for a DNSBL hit (`bl.spamcop.net`), `+5` when no source
      could be reached.
-5. **Pin** — the winner becomes `ExitNodes $FP` (plus `StrictNodes 1`), and *pool mode* adds the
+5. **Benchmark** — discard candidates above `RISK_MAX`. Test up to three of the highest
+   preliminary scores by starting isolated Tor instances pinned to each fingerprint. Verify
+   the IP before and after three 1 MiB downloads from Cloudflare, then rank by median
+   download throughput (first-byte latency breaks ties). The shortlist may not include the
+   fastest relay in the entire network, and actual application performance may vary. Pool
+   mode can test up to four candidates when four pins are required. This can take several
+   minutes and uses up to 9 MiB of test downloads per country with the default shortlist.
+   If no candidate passes, fail without pinning an unmeasured exit; a re-pin restores the
+   old configuration. A re-pin can briefly interrupt that node while testing.
+6. **Pin** — the winner becomes `ExitNodes $FP` (plus `StrictNodes 1`), and *pool mode* adds the
    best relays from **different /24s** instead of siblings on one subnet.
-6. **Verify** — three more requests must all return the pinned IP, otherwise the engine warns
+7. **Verify** — three more requests must all return the pinned IP, otherwise the engine warns
    (`tor-geoipdb` missing is the usual cause).
 
 State is stored in `/etc/tor/t_sin_nodes/state/node_<CC>_<port>.json`, so the pin survives
@@ -241,7 +250,7 @@ sample → score → pin pipeline (never a random restart).
 | `PIN_MODE` | `fixed` | `fixed` = one relay, one IP. `pool` = 2–4 relays, IP rotates only among them |
 | `PIN_POOL_SIZE` | `1` | number of pinned relays (forced to ≥ 2 in pool mode) |
 | `PROBE_SAMPLES` | `12` | how many exits are sampled before choosing |
-| `RISK_MAX` | `50` | warning threshold; the best candidate is still pinned if everything is worse |
+| `RISK_MAX` | `50` | maximum candidate risk accepted for the speed benchmark |
 | `SOCKS_BIND` | `127.0.0.1` | changed only if the consumer of the SOCKS port is on another host |
 | `MAX_CIRCUIT_DIRTINESS` | `43200` | how long a circuit may be reused; changing it does not guarantee a faster path |
 

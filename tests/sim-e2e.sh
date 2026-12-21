@@ -24,6 +24,18 @@ BASE_DIR="$TMP/etc"; DATA_DIR="$TMP/data"; STATE_DIR="$BASE_DIR/state"; CACHE_DI
 mkdir -p "$BASE_DIR" "$DATA_DIR/DE_9080" "$STATE_DIR" "$CACHE_DIR"
 POOL_TTL=0
 
+# Deterministic isolated speed benchmarks for this fully simulated Tor test.
+fake_measure_exit_speed() {
+    case "$3" in
+        84.200.1.5) echo '{"latency":[100,110,120],"throughput":[3000,3100,3200]}' ;;
+        185.220.100.242) echo '{"latency":[100,110,120],"throughput":[2000,2100,2200]}' ;;
+        *) return 1 ;;
+    esac
+}
+export -f fake_measure_exit_speed
+dnsbl_hit() { return 1; }
+measure_exit_speed() { fake_measure_exit_speed "$@"; }
+
 cleanup() { rm -rf "$TMP"; }
 trap cleanup EXIT
 
@@ -80,7 +92,7 @@ pin_node DE Germany 9080 > /dev/null 2>&1
 assert_eq "$(state_get DE 9080 exit_ip)" "84.200.1.5" "ghabl az marg: relay-e pak"
 touch "$SIM_DIR/dead/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 HEAL=$( TA_BASE_DIR="$BASE_DIR" TA_DATA_DIR="$DATA_DIR" TA_STATE_DIR="$STATE_DIR" TA_CACHE_DIR="$CACHE_DIR" \
-        SIM_DIR="$SIM_DIR" PATH="$SIM/bin:$PATH" bash "$ROOT/bash.sh" --auto-heal 2>&1 )
+        SIM_DIR="$SIM_DIR" PATH="$SIM/bin:$PATH" bash -c 'source "$1"; dnsbl_hit() { return 1; }; measure_exit_speed() { fake_measure_exit_speed "$@"; }; main --auto-heal' _ "$ROOT/bash.sh" 2>&1 )
 NEW_IP=$(state_get DE 9080 exit_ip)
 NEW_LINE=$(sed -n 's/^ExitNodes //p' "$CONF")
 assert_eq "$NEW_IP" "185.220.100.242" "auto-heal behtarin relay-e zende ra pin kard"
@@ -95,7 +107,7 @@ echo "── E2E 5: salamat pas az heals ─────────────
 R=$(probe_through 9080)
 assert_eq "${R% *}" "185.220.100.242" "node ba pin-e jadid javab midahad"
 HEAL2=$( TA_BASE_DIR="$BASE_DIR" TA_DATA_DIR="$DATA_DIR" TA_STATE_DIR="$STATE_DIR" TA_CACHE_DIR="$CACHE_DIR" \
-         SIM_DIR="$SIM_DIR" PATH="$SIM/bin:$PATH" bash "$ROOT/bash.sh" --auto-heal 2>&1 )
+         SIM_DIR="$SIM_DIR" PATH="$SIM/bin:$PATH" bash -c 'source "$1"; dnsbl_hit() { return 1; }; measure_exit_speed() { fake_measure_exit_speed "$@"; }; main --auto-heal' _ "$ROOT/bash.sh" 2>&1 )
 assert_eq "$HEAL2" "" "heal-e dovom hich kari nemikonad (salem ast)"
 
 echo "── E2E 6: unpin (bargasht be halat-e keshvari) ────────────────────────"

@@ -34,4 +34,10 @@ echo
 python3 "$HERE/test_lock_manager.py" || rc=1
 echo
 bash "$HERE/wait-socks-timeout.sh" || rc=1
+echo
+bash "$HERE/speed-selection.sh" || rc=1
+echo
+bash "$HERE/speed-pin-rollback.sh" || rc=1
+echo
+bash "$HERE/speed-pin-order.sh" || rc=1
 exit "$rc"

@@ -33,6 +33,7 @@ SETTINGS_FILE="${TA_SETTINGS_FILE:-$BASE_DIR/settings.conf}"
 SOCKS_BIND="${SOCKS_BIND:-127.0.0.1}"
 PIN_MODE="${PIN_MODE:-fixed}"          # fixed = yek relay-e sabet | pool = chand relay
 PIN_POOL_SIZE="${PIN_POOL_SIZE:-1}"    # dar mode-e fixed = 1, dar mode-e pool = 2..3
+SPEED_SEARCH_CANDIDATES="${SPEED_SEARCH_CANDIDATES:-3}"  # Max eligible exits to benchmark (1..6)
 PROBE_SAMPLES="${PROBE_SAMPLES:-12}"   # chand exit baraye emtehan sample beshavad
 RISK_MAX="${RISK_MAX:-50}"             # had-e ghabool-e risk (0..100, kamtar = behtar)
 CANDIDATES="${CANDIDATES:-40}"         # chand relay az Onionoo barresi beshavad
@@ -412,7 +413,7 @@ choose_best_exit() {
         local meta cw up risk score nick net24
         meta=$(relay_meta "$pool" "$fp")
         cw=$(cut -f4 <<< "$meta"); up=$(cut -f5 <<< "$meta"); nick=$(cut -f2 <<< "$meta")
-        cw=${cw:-0}; up=${up:-0}
+        cw=${cw:-0}; up=${up:-0}; nick=${nick:-unknown}
         risk=$(risk_of_ip "$ip")
         score=$(score_exit "$risk" "$lat" "$cw" "$up")
         net24=$(cut -d. -f1-3 <<< "$ip")
@@ -514,6 +515,11 @@ pin_node_impl() {
 
     ranked=$(choose_best_exit "$code" "$port") || return 1
     [ -z "$ranked" ] && return 1
+    log "$code: benchmarking eligible exits on isolated Tor instances; this may take several minutes."
+    ranked=$(rank_exits_by_speed "$code" "$ranked" "$PIN_POOL_SIZE") || {
+        err "$code: no verified speed-tested exit available; no new pin was applied."
+        return 1
+    }
 
     # print kardan-e jadval-e top-6
     echo -e "    ${WHITE}exit IP           fingerprint   risk  lat    cw       relay${NC}"
@@ -1746,16 +1752,17 @@ NODE_APP_XUI_PY
 # Test traffic uses 3 x 256 KiB downloads per route. A Tor test instance is
 # isolated from live nodes; no active config is touched until comparison passes.
 optimizer_metrics() {
-    local port=$1 i cred row lat speed size result='[]'
+    local port=$1 bytes=${2:-262144} i cred row lat speed size result='[]'
+    [[ "$bytes" =~ ^[1-9][0-9]*$ ]] && [ "$bytes" -le 1048576 ] || return 1
     for i in 1 2 3; do
         cred="u${RANDOM}${RANDOM}:p${RANDOM}${RANDOM}"
         row=$(curl -fsS --max-time 35 --connect-timeout 20 \
             --socks5-hostname "127.0.0.1:$port" --proxy-user "$cred" \
             -o /dev/null -w '%{time_starttransfer} %{speed_download} %{size_download}' \
-            'https://speed.cloudflare.com/__down?bytes=262144' 2>/dev/null) || return 1
+            "https://speed.cloudflare.com/__down?bytes=${bytes}" 2>/dev/null) || return 1
         read -r lat speed size <<< "$row"
         [[ "$lat" =~ ^[0-9]+([.][0-9]+)?$ && "$speed" =~ ^[0-9]+([.][0-9]+)?$ && "$size" =~ ^[0-9]+$ ]] || return 1
-        [ "$size" -ge 131072 ] || return 1
+        [ "$size" -ge "$((bytes * 9 / 10))" ] || return 1
         lat=$(awk -v x="$lat" 'BEGIN {printf "%.0f", x * 1000}')
         [ "$lat" -gt 0 ] || return 1
         result=$(jq -c --argjson l "$lat" --argjson s "$speed" '. + [{latency:$l,throughput:$s}]' <<< "$result") || return 1
@@ -1803,6 +1810,65 @@ optimizer_verify_three() {
         res=$(probe_through "$port") || return 1
         [ "${res% *}" = "$expected" ] || return 1
     done
+}
+
+# Measure one fingerprint on an isolated, temporary Tor process. Both IP
+# checks bracket the downloads so a result is not attributed to another exit.
+measure_exit_speed() (
+    local code=$1 fp=$2 ip=$3 tmp port metrics
+    tmp=$(mktemp -d) || return 1
+    trap 'if optimizer_temp_stop "$tmp"; then rm -rf "$tmp"; else warn "Temporary Tor files retained at $tmp"; fi' EXIT
+    port=$(optimizer_free_port) || return 1
+    optimizer_temp_start "$tmp" "$port" "ExitNodes \$$fp" || return 1
+    optimizer_verify_three "$port" "$ip" || return 1
+    metrics=$(optimizer_metrics "$port" 1048576) || return 1
+    optimizer_verify_three "$port" "$ip" || return 1
+    printf '%s\n' "$metrics"
+)
+
+# Input/output retain the original nine-column selection format. Rank a bounded
+# shortlist by median measured throughput, then latency; never fall back to an
+# unmeasured or over-risk exit if the benchmark fails.
+rank_exits_by_speed() {
+    local code=$1 ranked=$2 required=${3:-1} max=${SPEED_SEARCH_CANDIDATES:-3}
+    local row score ip fp risk lat nick cw up net24 metrics values speed medianlat
+    local tested=0 results=0 result_file
+    [[ "$max" =~ ^[1-6]$ ]] || { err "SPEED_SEARCH_CANDIDATES must be between 1 and 6."; return 1; }
+    [[ "$required" =~ ^[1-4]$ ]] || return 1
+    [ "$max" -ge "$required" ] || max=$required
+    result_file=$(mktemp) || return 1
+    while IFS= read -r row; do
+        [ -n "$row" ] || continue
+        IFS=$'\t' read -r score ip fp risk lat nick cw up net24 <<< "$row"
+        [[ "$fp" =~ ^[A-Fa-f0-9]{40}$ && "$risk" =~ ^[0-9]+$ ]] || continue
+        [ "$risk" -le "$RISK_MAX" ] || continue
+        [ "$tested" -lt "$max" ] || break
+        tested=$((tested + 1))
+        log "$code: testing exit $tested/$max ($ip; 3 x 1 MiB downloads)..."
+        if ! metrics=$(measure_exit_speed "$code" "$fp" "$ip"); then
+            warn "$code: speed test failed for $ip; skipping."
+            continue
+        fi
+        values=$(jq -er '
+          def median: sort | .[length / 2 | floor];
+          def valid: type == "array" and length == 3 and all(.[]; type == "number" and . > 0);
+          if (.latency|valid) and (.throughput|valid) then
+            [(.throughput|median),(.latency|median)] | @tsv
+          else error("invalid benchmark") end' <<< "$metrics" 2>/dev/null) || {
+            warn "$code: invalid speed results for $ip; skipping."; continue;
+        }
+        IFS=$'\t' read -r speed medianlat <<< "$values"
+        printf '%s\t%s\t%s\n' "$row" "$speed" "$medianlat" >> "$result_file"
+        log "$code: $ip median download $(awk -v s="$speed" 'BEGIN {printf "%.2f", s*8/1000000}') Mbps; latency ${medianlat} ms."
+        results=$((results + 1))
+    done <<< "$ranked"
+    if [ "$results" -lt "$required" ]; then
+        warn "$code: only $results speed-tested exits available; $required required."
+        rm -f "$result_file"
+        return 1
+    fi
+    sort -t $'\t' -k10,10nr -k11,11n "$result_file" | cut -f1-9
+    rm -f "$result_file"
 }
 
 optimizer_restore() {
