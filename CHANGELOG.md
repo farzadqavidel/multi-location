@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — restore native terminal scrolling
+
+- Run interactive menus directly in the terminal and avoid clearing earlier output.
+- Remove the tmux-based resume feature; operation locks remain in place.
+
 ## Unreleased — resumable single menu
 
 - Interactive node-app uses a private tmux session and reattaches the existing menu, detaching older clients without killing active work.

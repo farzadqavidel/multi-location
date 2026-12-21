@@ -650,7 +650,6 @@ background_auto_heal() {
 
 # ================= UI FUNCTIONS =================
 draw_header() {
-    clear
     echo -e "${MAGENTA}╔════════════════════════════════════════════════════════╗${NC}"
     echo -e "${MAGENTA}║${CYAN}                  N O D E - A P P                       ${MAGENTA}║${NC}"
     echo -e "${MAGENTA}║${YELLOW}                   FIXED EXIT IP                        ${MAGENTA}║${NC}"
@@ -701,7 +700,7 @@ install_engine() {
     have apt-get || { err "apt-get not found; Debian/Ubuntu is required."; return 1; }
     log "Installing dependencies (existing nodes and settings will be preserved)..."
     apt-get update -qq || { err "apt update failed"; return 1; }
-    apt-get install -y tor tor-geoipdb curl jq nano openssl unzip zip cron python3 tmux || { err "Dependency installation failed"; return 1; }
+    apt-get install -y tor tor-geoipdb curl jq nano openssl unzip zip cron python3 || { err "Dependency installation failed"; return 1; }
     mkdir -p "$BASE_DIR" "$DATA_DIR" "$STATE_DIR" "$CACHE_DIR" "$bin_dir" "$cron_dir" || return 1
     chown -R "$(tor_user):$(tor_user)" "$DATA_DIR" 2>/dev/null || true
     [ -f "$SETTINGS_FILE" ] || save_settings || return 1
@@ -2026,11 +2025,6 @@ update_system() {
 
 main() {
     case "${1:-}" in
-        --session-menu)
-            # This terminal belongs to the private tmux pane; avoid accidental
-            # Ctrl+Z suspension leaving an old manager holding the panel lock.
-            [ -t 0 ] && stty susp undef 2>/dev/null || true
-            ;;
         --install) run_locked install_engine || exit 1; return 0 ;;
         --auto-heal) lock_node_operations || exit 1; shift; background_auto_heal ;;
         --optimize) check_root; lock_node_operations || exit 1; optimize_all; exit $? ;;
@@ -2113,46 +2107,15 @@ EOF
             7) edit_delete_nodes ;;
             8) xui_manage; read -r -p "Press Enter..." ;;
             9) exit_manager ;;
-            0) clear; exit 0 ;;
+            0) exit 0 ;;
             *) ;;
         esac
     done
 }
 
-# Interactive invocations attach to the same private session; any older
-# attached client is detached, not killed, so an in-progress operation survives.
-open_menu_session() {
-    local program=$1 socket=${NODE_APP_TMUX_SOCKET:-node-app}
-    if [[ ! "$socket" =~ ^[A-Za-z0-9_-]+$ ]]; then
-        err "NODE_APP_TMUX_SOCKET naamotabar ast."
-        return 1
-    fi
-    if ! have tmux; then
-        warn "tmux nasb nist; menu mamooli baz mishavad. Baraye bazgasht be hamin session: apt-get install -y tmux"
-        main
-        return $?
-    fi
-    # Detach other clients (-D) while preserving the session and pane (-A).
-    # Other tmux servers are unaffected because we use a dedicated socket.
-    if env -u TMUX tmux -L "$socket" new-session -A -D -s manager "$program" --session-menu \; set-option -t manager status off; then
-        return 0
-    fi
-    warn "Session baz nashod; menu mamooli baz mishavad. Vaziyat-e tmux ra barrasi konid."
-    main
-}
-
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     if [ "$#" -eq 0 ] && [ "$(basename "$0")" = "bash.sh" ]; then
         run_locked install_engine || exit 1
-        if [ -t 0 ] && [ -t 1 ]; then
-            open_menu_session "${NODE_APP_BIN_DIR:-/usr/local/bin}/node-app"
-            exit $?
-        fi
-    elif [ "$#" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
-        program=$(command -v "$0") || program="$0"
-        program=$(readlink -f -- "$program") || { err "Masir-e node-app peida nashod."; exit 1; }
-        open_menu_session "$program"
-        exit $?
     fi
     main "$@"
 fi

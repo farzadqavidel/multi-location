@@ -23,5 +23,5 @@ bash "$HERE/lock-menu.sh" || rc=1
 echo
 python3 "$HERE/test_secret_tty.py" || rc=1
 echo
-python3 "$HERE/test_menu_session.py" || rc=1
+python3 "$HERE/test_native_terminal.py" || rc=1
 exit "$rc"
