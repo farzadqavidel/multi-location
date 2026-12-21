@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — 3x-ui connection status
+
+- Show an explicit, styled HTTPS/API connection result and inbound TLS certificate readiness.
+- Add a connection recheck option and actionable HTTP/TLS error messages; do not display tokens.
+
 ## Unreleased — 3x-ui menu and input handling
 
 - Style 3x-ui menu and country selection to match node-app; add numeric and all-country selection.

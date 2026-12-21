@@ -1175,8 +1175,18 @@ class Panel:
                 return require(json.loads(raw))
         except UnicodeDecodeError as exc:
             raise PanelError('Pasokh-e API-e panel UTF-8 motabar nist (' + endpoint + '); hich taghiri dade nashod.') from exc
-        except (urllib.error.URLError, ValueError, OSError) as exc:
-            raise PanelError('Panel request failed (' + type(exc).__name__ + '); check address, TLS and API token.') from exc
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                raise PanelError('Dastresi rad shod (HTTP ' + str(exc.code) + '); API token va admin scope ra check konid.') from exc
+            if exc.code == 404:
+                raise PanelError('API peida nashod (HTTP 404); address, base-path va version-e panel ra check konid.') from exc
+            raise PanelError('Panel API khata dad (HTTP ' + str(exc.code) + ', ' + endpoint + ').') from exc
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, ssl.SSLCertVerificationError):
+                raise PanelError('Ghovahi HTTPS-e panel motabar nist ya ba domain yeksan nist.') from exc
+            raise PanelError('Etesal be panel barqarar nashod; domain, port va shabake ra check konid.') from exc
+        except (ValueError, OSError) as exc:
+            raise PanelError('Pasokh-e API-e panel ghabele khandan nist (' + endpoint + ').') from exc
     def inbounds(self):
         result = obj(self.call('inbounds/list'))
         if not isinstance(result, list): raise PanelError('Unsupported inbound API response')
@@ -1208,7 +1218,10 @@ def check_cert(panel):
     if not cert or not key or not os.path.isfile(cert) or not os.path.isfile(key):
         raise PanelError('Panel certificate/key paths are missing or inaccessible on this server')
     def openssl(*args):
-        result = subprocess.run(['openssl',*args],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,check=False)
+        try:
+            result = subprocess.run(['openssl',*args],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,check=False,timeout=10)
+        except subprocess.TimeoutExpired as exc:
+            raise PanelError('Certificate check timed out; panel key may be locked.') from exc
         if result.returncode: raise PanelError('TLS certificate or key validation failed')
         return result.stdout
     openssl('x509','-in',cert,'-noout','-checkend','86400','-checkhost',panel.domain)
@@ -1216,6 +1229,28 @@ def check_cert(panel):
     kp = openssl('pkey','-in',key,'-pubout')
     if cp != kp: raise PanelError('Panel TLS key does not match certificate')
     return cert,key
+
+
+def check_connection(panel):
+    header('CONNECTION CHECK')
+    print('  ' + color('1;36', '[*]') + ' Dar hale barrasi-e HTTPS va API ...', flush=True)
+    try:
+        inbounds=panel.inbounds()
+    except (PanelError, OSError, ValueError) as exc:
+        print('  ' + color('1;31', '[X]') + ' Etesal be API barqarar nashod.')
+        raise PanelError('Etesal namovafagh: ' + str(exc)) from exc
+    print('  ' + color('1;32', '[+]') + ' Etesal-e HTTPS va API: MOVAFAGH')
+    print('  ' + color('1;36', '[i]') + ' Panel: ' + panel.domain)
+    print('  ' + color('1;36', '[i]') + ' Inbound dar lahze-ye test: ' + str(len(inbounds)))
+    print('  ' + color('1;36', '[i]') + ' Dastresi-e neveshtan test nashode; admin token lazam ast.')
+    try:
+        check_cert(panel)
+    except (PanelError, OSError, ValueError) as exc:
+        print('  ' + color('1;33', '[!]') + ' Ghovahi baraye inbound TLS taeed nashod: ' + str(exc))
+        print('  ' + color('1;33', '[!]') + ' Pish az sakht inbound, certificate panel ra barrasi konid.')
+        return {'api':True, 'certificate':False}
+    print('  ' + color('1;32', '[+]') + ' Ghovahi va key-e panel baraye inbound TLS: TAEED SHOD')
+    return {'api':True, 'certificate':True}
 
 def broad(rule):
     keys=('inboundTag','domain','ip','port','sourcePort','source','user','protocol','attrs')
@@ -1422,18 +1457,22 @@ def main():
     url=clean_input(input('  Panel URL (https://domain:port/base-path): '))
     token=clean_input(getpass.getpass('  Admin API token: '))
     if not token: raise PanelError('Token khali ast.')
-    panel=Panel(url,token); panel.inbounds()
+    panel=Panel(url,token); status=check_connection(panel)
     path=os.path.join(root,'xui-managed.json'); load_state(path,panel)
     while True:
         header('3X-UI MANAGER')
+        api_label=color('1;32', 'MOVAFAGH') if status['api'] else color('1;31', 'NAMOVAFAGH')
+        cert_label=color('1;32', 'TAEED SHOD') if status['certificate'] else color('1;33', 'TAEED NASHOD')
+        print('  Akharin test-e API: ' + api_label + '  |  TLS: ' + cert_label)
         print(color('1;34', '  ──────────────────────────────────────────────────────'))
         choice('1', 'Ezafe kardan-e keshvarha be 3x-ui')
         choice('2', 'Hazf-e keshvarhaye sakhte-shode', '1;33')
         choice('3', 'Namayesh-e keshvarhaye modiriyat-shode', '1;36')
+        choice('4', 'Barrasi-e dobare etesal va certificate', '1;35')
         print(color('1;34', '  ──────────────────────────────────────────────────────'))
         choice('0', 'Bazgasht be menu-ye asli', '1;31')
         try:
-            action=clean_input(input('\n  Entekhab [0-3]: '))
+            action=clean_input(input('\n  Entekhab [0-4]: '))
             if action=='0': return
             if action=='1':
                 nodes=fixed_nodes(); codes=get_choices('Ezafe',nodes)
@@ -1449,6 +1488,9 @@ def main():
                         if any(c not in state['countries'] for c in codes):
                             raise PanelError('Managed countries changed; review the list and retry.')
                         del_countries(panel,root,state,path,codes)
+            elif action=='4':
+                status={'api':False, 'certificate':False}
+                status=check_connection(panel)
             elif action=='3':
                 state=load_state(path,panel)
                 header('MANAGED COUNTRIES')
@@ -1456,7 +1498,7 @@ def main():
                 for code, rec in sorted(state['countries'].items()):
                     print('  ' + color('1;36', code) + '  |  inbound port: ' + str(rec.get('port','?')) + '  |  ' + str(rec.get('phase','?')))
             else:
-                raise PanelError('Gozine naamotabar ast; 0 ta 3 ra vared konid.')
+                raise PanelError('Gozine naamotabar ast; 0 ta 4 ra vared konid.')
         except (PanelError, OSError, ValueError, KeyError) as exc:
             print('\n  ' + color('1;31', '[!]') + ' ' + str(exc),file=sys.stderr)
 

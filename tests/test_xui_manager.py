@@ -76,7 +76,7 @@ class Tests(unittest.TestCase):
         with open(os.path.join(self.root,'xui.lock'),'a') as held:
             fcntl.flock(held,fcntl.LOCK_EX | fcntl.LOCK_NB)
             with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
-                 patch.dict(ns, {'Panel':lambda *_:self.panel}), \
+                 patch.dict(ns, {'Panel':lambda *_:self.panel,'check_cert':lambda *_:('/cert','/key')}), \
                  patch.object(ns['getpass'],'getpass',return_value='token'), \
                  patch.object(builtins,'input',side_effect=['https://panel.example/test','3','0']), \
                  redirect_stdout(io.StringIO()) as out:
@@ -86,7 +86,7 @@ class Tests(unittest.TestCase):
         with open(os.path.join(self.root,'xui.lock'),'a') as held:
             fcntl.flock(held,fcntl.LOCK_EX | fcntl.LOCK_NB)
             with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
-                 patch.dict(ns, {'Panel':lambda *_:self.panel,'fixed_nodes':lambda:self.nodes}), \
+                 patch.dict(ns, {'Panel':lambda *_:self.panel,'fixed_nodes':lambda:self.nodes,'check_cert':lambda *_:('/cert','/key')}), \
                  patch.object(ns['getpass'],'getpass',return_value='token'), \
                  patch.object(builtins,'input',side_effect=['https://panel.example/test','1','US','0']), \
                  redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
@@ -105,7 +105,7 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ns['PanelError']): ns['get_choices']('Ezafe',self.nodes)
     def test_invalid_terminal_bytes_reported_without_any_change(self):
         with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
-             patch.dict(ns, {'Panel':lambda *_:self.panel,'fixed_nodes':lambda:self.nodes}), \
+             patch.dict(ns, {'Panel':lambda *_:self.panel,'fixed_nodes':lambda:self.nodes,'check_cert':lambda *_:('/cert','/key')}), \
              patch.object(ns['getpass'],'getpass',return_value='token'), \
              patch.object(builtins,'input',side_effect=['https://panel.example/test','1','\ufffd','0']), \
              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
@@ -128,6 +128,54 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ns['PanelError']) as err: panel.call('inbounds/list')
         self.assertIn('inbounds/list',str(err.exception))
         self.assertIn('UTF-8',str(err.exception))
+    def test_connection_check_confirms_read_access_and_certificate_without_token(self):
+        self.panel.token='secret-should-not-be-printed'
+        with patch.dict(ns, {'check_cert':lambda *_:('/cert','/key')}), redirect_stdout(io.StringIO()) as out:
+            status=ns['check_connection'](self.panel)
+        self.assertEqual(status,{'api':True,'certificate':True})
+        self.assertIn('Etesal-e HTTPS va API: MOVAFAGH',out.getvalue())
+        self.assertIn('Dastresi-e neveshtan test nashode',out.getvalue())
+        self.assertNotIn(self.panel.token,out.getvalue())
+    def test_connection_check_reports_bad_certificate_without_claiming_cert_ready(self):
+        def bad_cert(*_): raise ns['PanelError']('bad certificate')
+        with patch.dict(ns, {'check_cert':bad_cert}), redirect_stdout(io.StringIO()) as out:
+            status=ns['check_connection'](self.panel)
+        self.assertEqual(status,{'api':True,'certificate':False})
+        self.assertIn('inbound TLS taeed nashod',out.getvalue())
+    def test_connection_check_reports_api_failure(self):
+        def bad_api(): raise ns['PanelError']('authentication failed')
+        self.panel.inbounds=bad_api
+        with redirect_stdout(io.StringIO()) as out:
+            with self.assertRaises(ns['PanelError']) as err: ns['check_connection'](self.panel)
+        self.assertIn('Etesal be API barqarar nashod',out.getvalue())
+        self.assertIn('authentication failed',str(err.exception))
+    def test_api_recheck_reports_latest_status(self):
+        with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
+             patch.dict(ns, {'Panel':lambda *_:self.panel,'check_cert':lambda *_:('/cert','/key')}), \
+             patch.object(ns['getpass'],'getpass',return_value='token'), \
+             patch.object(builtins,'input',side_effect=['https://panel.example/test','4','0']), \
+             redirect_stdout(io.StringIO()) as out:
+            ns['main']()
+        self.assertEqual(out.getvalue().count('Etesal-e HTTPS va API: MOVAFAGH'),2)
+    def test_certificate_timeout_is_reported(self):
+        cert=Path(self.root)/'cert.pem'; key=Path(self.root)/'key.pem'
+        cert.touch(); key.touch()
+        class CertPanel:
+            domain='panel.example'
+            def call(self, *_): return {'webCertFile':str(cert),'webKeyFile':str(key)}
+        with patch.object(ns['subprocess'],'run',side_effect=ns['subprocess'].TimeoutExpired('openssl',10)):
+            with self.assertRaises(ns['PanelError']) as err: ns['check_cert'](CertPanel())
+        self.assertIn('timed out',str(err.exception))
+    def test_http_auth_and_path_errors_are_actionable(self):
+        import urllib.error
+        class Opener:
+            def __init__(self,code): self.code=code
+            def open(self,req,timeout): raise urllib.error.HTTPError(req.full_url,self.code,'error',None,None)
+        panel=ns['Panel']('https://panel.example/test','token')
+        for status,expected in [(401,'admin scope'),(403,'admin scope'),(404,'base-path')]:
+            panel.opener=Opener(status)
+            with self.assertRaises(ns['PanelError']) as err: panel.call('inbounds/list')
+            self.assertIn(expected,str(err.exception))
     def test_reject_http(self):
         with self.assertRaises(ns['PanelError']): ns['Panel']('http://example.com', 'secret')
     def test_saves_private_state(self):
