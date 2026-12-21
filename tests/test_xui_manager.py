@@ -81,7 +81,7 @@ class Tests(unittest.TestCase):
                  patch.object(builtins,'input',side_effect=['https://panel.example/test','3','0']), \
                  redirect_stdout(io.StringIO()) as out:
                 ns['main']()
-            self.assertIn('[1] Add fixed countries',out.getvalue())
+            self.assertIn('[1]  »  Ezafe kardan-e keshvarha',out.getvalue())
     def test_locked_mutation_reports_error_and_returns_to_menu(self):
         with open(os.path.join(self.root,'xui.lock'),'a') as held:
             fcntl.flock(held,fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -91,9 +91,43 @@ class Tests(unittest.TestCase):
                  patch.object(builtins,'input',side_effect=['https://panel.example/test','1','US','0']), \
                  redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
                 ns['main']()
-            self.assertIn('Another 3x-ui operation holds the lock',err.getvalue())
-            self.assertGreaterEqual(out.getvalue().count('[1] Add fixed countries'),2)
+            self.assertIn('3x-ui Manager-e digar',err.getvalue())
+            self.assertGreaterEqual(out.getvalue().count('[1]  »  Ezafe kardan-e keshvarha'),2)
             self.assertEqual(self.panel.items,[])
+    def test_country_choices_numbers_codes_all_and_cancel(self):
+        with patch.object(builtins,'input',return_value='1, US'):
+            self.assertEqual(ns['get_choices']('Ezafe',self.nodes),['SG','US'])
+        with patch.object(builtins,'input',return_value='99'):
+            self.assertEqual(ns['get_choices']('Ezafe',self.nodes),['SG','US'])
+        with patch.object(builtins,'input',return_value='0'):
+            self.assertEqual(ns['get_choices']('Ezafe',self.nodes),[])
+        with patch.object(builtins,'input',return_value='XYZ'):
+            with self.assertRaises(ns['PanelError']): ns['get_choices']('Ezafe',self.nodes)
+    def test_invalid_terminal_bytes_reported_without_any_change(self):
+        with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
+             patch.dict(ns, {'Panel':lambda *_:self.panel,'fixed_nodes':lambda:self.nodes}), \
+             patch.object(ns['getpass'],'getpass',return_value='token'), \
+             patch.object(builtins,'input',side_effect=['https://panel.example/test','1','\ufffd','0']), \
+             redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+            ns['main']()
+        self.assertIn('keyboard ra English',err.getvalue())
+        self.assertEqual(self.panel.items,[])
+    def test_invalid_utf8_state_reports_path_and_preserves_file(self):
+        Path(self.path).write_bytes(b'\xd9')
+        with self.assertRaises(ns['PanelError']) as err: ns['load_state'](self.path,self.panel)
+        self.assertIn(self.path,str(err.exception))
+        self.assertEqual(Path(self.path).read_bytes(),b'\xd9')
+    def test_invalid_panel_response_reports_endpoint(self):
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self,*_): return None
+            def read(self,*_): return b'\xd9'
+        class Opener:
+            def open(self,*_,**__): return Response()
+        panel=ns['Panel']('https://panel.example/test','token'); panel.opener=Opener()
+        with self.assertRaises(ns['PanelError']) as err: panel.call('inbounds/list')
+        self.assertIn('inbounds/list',str(err.exception))
+        self.assertIn('UTF-8',str(err.exception))
     def test_reject_http(self):
         with self.assertRaises(ns['PanelError']): ns['Panel']('http://example.com', 'secret')
     def test_saves_private_state(self):

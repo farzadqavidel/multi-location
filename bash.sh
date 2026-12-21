@@ -1117,12 +1117,30 @@ xui_manage() {
         IFS=':' read -r code name port <<< "${NODES[$idx]}"
         nodes=$(jq -c --arg code "$code" --arg name "$name" --arg flag "${EMOJIS[$code]}" --argjson port "$port" '. + [{code:$code,name:$name,flag:$flag,port:$port}]' <<< "$nodes") || return 1
     done
-    NODE_APP_BASE="$BASE_DIR" NODE_APP_STATE="$STATE_DIR" NODE_APP_NODES="$nodes" python3 - <<'NODE_APP_XUI_PY'
+    NODE_APP_BASE="$BASE_DIR" NODE_APP_STATE="$STATE_DIR" NODE_APP_NODES="$nodes" PYTHONIOENCODING=utf-8 python3 - <<'NODE_APP_XUI_PY'
 import copy, fcntl, getpass, json, os, re, socket, ssl, subprocess, sys, tempfile, time
 from contextlib import contextmanager
 import urllib.error, urllib.parse, urllib.request
 
 class PanelError(Exception): pass
+
+def color(code, text):
+    if sys.stdout.isatty() and not os.environ.get('NO_COLOR') and os.environ.get('TERM') != 'dumb':
+        return '\033[' + code + 'm' + text + '\033[0m'
+    return text
+
+def header(title):
+    print('\n' + color('1;35', ' ╔════════════════════════════════════════════════════════╗'))
+    print(color('1;35', ' ║') + color('1;36', '  ' + title.ljust(54)) + color('1;35', '║'))
+    print(color('1;35', ' ╚════════════════════════════════════════════════════════╝'))
+
+def choice(label, text, style='1;32'):
+    print('  ' + color(style, '[' + label + ']') + '  »  ' + text)
+
+def clean_input(raw):
+    if '\ufffd' in raw or any(0xDC80 <= ord(ch) <= 0xDCFF for ch in raw):
+        raise PanelError('Voroodi-e terminal UTF-8 nist; keyboard ra English konid va dobare vared konid.')
+    return raw.strip()
 
 def obj(value):
     return json.loads(value) if isinstance(value, str) else value
@@ -1155,6 +1173,8 @@ class Panel:
                 raw = response.read(8*1024*1024+1)
                 if len(raw) > 8*1024*1024: raise PanelError('Panel response too large')
                 return require(json.loads(raw))
+        except UnicodeDecodeError as exc:
+            raise PanelError('Pasokh-e API-e panel UTF-8 motabar nist (' + endpoint + '); hich taghiri dade nashod.') from exc
         except (urllib.error.URLError, ValueError, OSError) as exc:
             raise PanelError('Panel request failed (' + type(exc).__name__ + '); check address, TLS and API token.') from exc
     def inbounds(self):
@@ -1227,7 +1247,7 @@ def atomic(path, data):
     os.makedirs(os.path.dirname(path),mode=0o700,exist_ok=True)
     fd,tmp=tempfile.mkstemp(prefix='.node-app-',dir=os.path.dirname(path),text=True)
     try:
-        with os.fdopen(fd,'w') as f:
+        with os.fdopen(fd,'w',encoding='utf-8') as f:
             os.fchmod(f.fileno(),0o600); json.dump(data,f,ensure_ascii=False,indent=2); f.flush(); os.fsync(f.fileno())
         os.replace(tmp,path)
     finally:
@@ -1237,7 +1257,7 @@ def backup(root, config, inbounds):
     folder=os.path.join(root,'xui-backups'); os.makedirs(folder,mode=0o700,exist_ok=True)
     path=os.path.join(folder,time.strftime('%Y%m%d-%H%M%S')+'-'+str(time.time_ns())+'.json')
     atomic(path,{'xray':config,'inbounds':inbounds})
-    print('Backup:',path)
+    print('  ' + color('1;36', '[backup]') + ' ' + path)
 
 def fixed_nodes():
     base=os.environ['NODE_APP_BASE']; nodes=json.loads(os.environ['NODE_APP_NODES'])
@@ -1245,8 +1265,8 @@ def fixed_nodes():
     for n in nodes:
         code=n['code']; port=n['port']; path=os.path.join(os.environ.get('NODE_APP_STATE',os.path.join(base,'state')),f'node_{code}_{port}.json'); conf=os.path.join(base,f'node_{code}_{port}.conf')
         try:
-            with open(path) as f: st=json.load(f)
-            with open(conf) as f: cfg=f.read()
+            with open(path, encoding='utf-8') as f: st=json.load(f)
+            with open(conf, encoding='utf-8') as f: cfg=f.read()
             fps=st['fingerprints']; ip=st['exit_ip']
             if len(fps)!=1 or not re.fullmatch('[A-Fa-f0-9]{40}',fps[0]) or not ip: continue
             if not re.search(r'^ExitNodes\s+\$'+fps[0]+r'\s*$',cfg,re.M): continue
@@ -1264,16 +1284,40 @@ def stable_inbounds(items):
     return sorted([{k:obj(i.get(k)) if k in ('settings','streamSettings') and i.get(k) is not None else i.get(k) for k in keys} for i in items], key=lambda i: i.get('id') or 0)
 
 def get_choices(prompt, options):
-    print('Available: '+', '.join(sorted(options)))
-    raw=input(prompt+' (codes separated by spaces, ALL, or empty to cancel): ').strip().upper()
-    if not raw: return []
-    chosen=sorted(options) if raw=='ALL' else list(dict.fromkeys(re.split(r'[ ,]+',raw)))
-    if any(code not in options for code in chosen): raise PanelError('Unknown/unavailable country; no changes made')
+    codes=sorted(options)
+    header('SELECT COUNTRIES')
+    if not codes:
+        print('  [!] Hich keshvar-e ghabele entekhabi peida nashod.')
+        return []
+    for number, code in enumerate(codes, 1):
+        item=options[code]
+        name=item.get('name', code) if isinstance(item,dict) else code
+        flag=item.get('flag', '') if isinstance(item,dict) else ''
+        choice(str(number).zfill(2), (flag + ' ' if flag else '') + code + ' - ' + name, '1;36')
+    print(color('1;34', '  ──────────────────────────────────────────────────────'))
+    choice('99', 'Hame-ye keshvarha (ALL)', '1;33')
+    choice('0', 'Bazgasht', '1;31')
+    print('\n  Mesal: 1,3  ya  US,CA  |  ALL = hame')
+    raw=clean_input(input('  ' + prompt + ' [0 / 99 / codes]: ')).upper()
+    if not raw or raw=='0': return []
+    if raw in ('ALL','99'): return codes
+    chosen=[]
+    for part in re.split(r'[\s,،]+',raw):
+        if not part: continue
+        if part.isascii() and part.isdigit() and 1 <= int(part) <= len(codes):
+            code=codes[int(part)-1]
+        else:
+            code=part
+        if code not in options: raise PanelError('Entekhab naamotabar ast: ' + part + '; hich taghiri dade nashod.')
+        if code not in chosen: chosen.append(code)
     return chosen
 
 def load_state(path, panel):
     if not os.path.exists(path): return {'panel':panel.base,'countries':{}}
-    with open(path) as f: state=json.load(f)
+    try:
+        with open(path, encoding='utf-8') as f: state=json.load(f)
+    except UnicodeDecodeError as exc:
+        raise PanelError('File-e state UTF-8 motabar nist: ' + path + '. Az file backup begirid; pak nakonid.') from exc
     if state.get('panel') != panel.base or not isinstance(state.get('countries'),dict):
         raise PanelError('State belongs to another panel or is invalid; no changes made')
     return state
@@ -1289,9 +1333,11 @@ def add_countries(panel, root, state, path, codes, nodes):
         if c in state['countries'] or 'node-app-in-'+c in tags or 'node-app-'+c in outs: raise PanelError('Already managed or conflicting tag: '+c)
         n=nodes[c]; p=alloc_port(used); plans.append((c,build(c,n['name'],n['flag'],n['port'],p,panel.domain,cert,key)))
     if not plans: return
-    for c,(ib,_,_) in plans: print(c, 'inbound',ib['port'],'-> SOCKS',nodes[c]['port'])
-    print('Xray settings may reload/restart. These inbounds contain no clients.')
-    if input('Type YES to apply: ') != 'YES': print('Cancelled'); return
+    header('CONFIRM ADD')
+    for c,(ib,_,_) in plans:
+        print('  ' + color('1;32', c) + '  |  inbound: ' + str(ib['port']) + '  ->  SOCKS: ' + str(nodes[c]['port']))
+    print('\n  [!] Xray momken ast reload/restart shavad; client sakhte nemishavad.')
+    if clean_input(input('  Baraye taid YES benevisid: ')) != 'YES': print('  Amaliat laghv shod.'); return
     backup(root,config,ins)
     # Refuse concurrent external edits, rather than overwrite them.
     fresh,_=panel.template()
@@ -1312,7 +1358,7 @@ def add_countries(panel, root, state, path, codes, nodes):
         except Exception as exc:
             raise PanelError(f'{code}: inbound {ident} created; update may be partial. State and backup retained; inspect panel before retry. {exc}') from exc
         state['countries'][code]['phase']='complete'; atomic(path,state); config=new
-        print(code,'added')
+        print('  ' + color('1;32', '[+]') + ' ' + code + ' ezafe shod.')
 
 def del_countries(panel, root, state, path, codes):
     if not codes: return
@@ -1333,8 +1379,9 @@ def del_countries(panel, root, state, path, codes):
             return int(isinstance(value,str) and value==tag)
         if countref(config,rec['outboundTag'])!=2 or countref(config,rec['inboundTag'])!=1:
             raise PanelError(c+': managed tags have additional references')
-    print('Delete managed inbounds/outbounds/routes:',', '.join(codes))
-    if input('Type DELETE to confirm: ') != 'DELETE': print('Cancelled'); return
+    header('CONFIRM DELETE')
+    print('  Hazf-e inbound, outbound va routing: ' + ', '.join(codes))
+    if clean_input(input('  Baraye taid DELETE benevisid: ')) != 'DELETE': print('  Amaliat laghv shod.'); return
     backup(root,config,ins)
     fresh,_=panel.template()
     if fresh != config or stable_inbounds(panel.inbounds())!=stable_inbounds(ins): raise PanelError('Panel changed during confirmation; retry')
@@ -1352,7 +1399,7 @@ def del_countries(panel, root, state, path, codes):
         if not now or now.get('tag')!=rec['inboundTag'] or obj(now.get('settings') or {}).get('clients') or now.get('clientStats'):
             raise PanelError(c+': inbound changed after route removal; inspect panel and backup')
         panel.delete(rec['id']); del state['countries'][c]; atomic(path,state); config=new
-        print(c,'deleted')
+        print('  ' + color('1;32', '[+]') + ' ' + c + ' hazf shod.')
 
 @contextmanager
 def panel_mutation_lock(root):
@@ -1361,7 +1408,7 @@ def panel_mutation_lock(root):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise PanelError('Another 3x-ui operation holds the lock. Menu is still available; try again after it finishes.') from exc
+            raise PanelError('Yek 3x-ui Manager-e digar dar hale kar ast; hich taghiri dade nashod. Session-e ghabli ra bebandid, ya baraye barrasi bezanid: fuser -v ' + os.path.join(root, 'xui.lock')) from exc
         try:
             yield
         finally:
@@ -1369,25 +1416,33 @@ def panel_mutation_lock(root):
 
 def main():
     root=os.environ['NODE_APP_BASE']; os.makedirs(root,mode=0o700,exist_ok=True)
-    print('3x-ui manager: same host only, HTTPS and admin API token required.')
-    url=input('Panel URL (https://domain:port/base-path): ').strip()
-    token=getpass.getpass('3x-ui admin API token (not saved): ').strip()
-    if not token: raise PanelError('Token is empty')
+    header('3X-UI MANAGER - CONNECT')
+    print('  Panel bayad rooye hamin server va HTTPS motabar dashte bashad.')
+    print('  API token zakhire nemishavad. Token ra baraye kasi ersal nakonid.\n')
+    url=clean_input(input('  Panel URL (https://domain:port/base-path): '))
+    token=clean_input(getpass.getpass('  Admin API token: '))
+    if not token: raise PanelError('Token khali ast.')
     panel=Panel(url,token); panel.inbounds()
     path=os.path.join(root,'xui-managed.json'); load_state(path,panel)
     while True:
-        print('\n[1] Add fixed countries  [2] Delete managed countries  [3] List managed  [0] Back')
-        action=input('Choice: ').strip()
-        if action=='0': return
+        header('3X-UI MANAGER')
+        print(color('1;34', '  ──────────────────────────────────────────────────────'))
+        choice('1', 'Ezafe kardan-e keshvarha be 3x-ui')
+        choice('2', 'Hazf-e keshvarhaye sakhte-shode', '1;33')
+        choice('3', 'Namayesh-e keshvarhaye modiriyat-shode', '1;36')
+        print(color('1;34', '  ──────────────────────────────────────────────────────'))
+        choice('0', 'Bazgasht be menu-ye asli', '1;31')
         try:
+            action=clean_input(input('\n  Entekhab [0-3]: '))
+            if action=='0': return
             if action=='1':
-                nodes=fixed_nodes(); codes=get_choices('Add',nodes)
+                nodes=fixed_nodes(); codes=get_choices('Ezafe',nodes)
                 if codes:
                     with panel_mutation_lock(root):
                         state=load_state(path,panel)
                         add_countries(panel,root,state,path,codes,nodes)
             elif action=='2':
-                state=load_state(path,panel); codes=get_choices('Delete',state['countries'])
+                state=load_state(path,panel); codes=get_choices('Hazf',state['countries'])
                 if codes:
                     with panel_mutation_lock(root):
                         state=load_state(path,panel)
@@ -1396,17 +1451,22 @@ def main():
                         del_countries(panel,root,state,path,codes)
             elif action=='3':
                 state=load_state(path,panel)
-                print(json.dumps(state['countries'],indent=2,ensure_ascii=False))
+                header('MANAGED COUNTRIES')
+                if not state['countries']: print('  Hanooz keshvari ezafe nashode ast.')
+                for code, rec in sorted(state['countries'].items()):
+                    print('  ' + color('1;36', code) + '  |  inbound port: ' + str(rec.get('port','?')) + '  |  ' + str(rec.get('phase','?')))
+            else:
+                raise PanelError('Gozine naamotabar ast; 0 ta 3 ra vared konid.')
         except (PanelError, OSError, ValueError, KeyError) as exc:
-            print('Action not completed:',str(exc),file=sys.stderr)
+            print('\n  ' + color('1;31', '[!]') + ' ' + str(exc),file=sys.stderr)
 
 if __name__ == '__main__':
     try:
         # Python source comes from a heredoc, so menu input must use the tty.
-        sys.stdin = open('/dev/tty', 'r', encoding='utf-8')
+        sys.stdin = open('/dev/tty', 'r', encoding='utf-8', errors='replace')
         main()
     except (PanelError, OSError, ValueError, EOFError, KeyboardInterrupt) as exc:
-        print('\nStopped:',str(exc),file=sys.stderr); sys.exit(1)
+        print('\n  [!] 3x-ui Manager: ',str(exc),file=sys.stderr); sys.exit(1)
 NODE_APP_XUI_PY
 }
 

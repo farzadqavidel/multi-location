@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — 3x-ui menu and input handling
+
+- Style 3x-ui menu and country selection to match node-app; add numeric and all-country selection.
+- Handle malformed terminal UTF-8 without crashing and report invalid panel responses or state file encoding clearly.
+- Clarify panel lock contention without deleting locks or interrupting active operations.
+
 ## Unreleased — 3x-ui lock handling
 
 - Keep 3x-ui menu available while another panel operation holds its lock.
