@@ -143,6 +143,16 @@ Main menu:
                                        [9] Fixed Exit IP Manager
 ```
 
+### Adding nodes and operation locks
+
+Bulk deployment previews existing and missing nodes, and rechecks each node under the
+operation lock so existing configurations are not overwritten. Interactive single and
+bulk additions wait automatically if a node mutation is already running, then proceed
+when the lock is released. The displayed PID is diagnostic; a stopped or stuck owner
+can prevent progress indefinitely. Cancel waiting with Ctrl+C, investigate the holder,
+and do not delete the lock file or kill a process blindly. Background and other
+non-interactive commands still fail fast on contention.
+
 ### Terminal behavior
 
 The menu runs directly in the terminal and retains previous output for normal scrollback.

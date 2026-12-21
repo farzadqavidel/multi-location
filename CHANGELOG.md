@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — queued node additions
+
+- Preview missing and existing main-country nodes; recheck under the operation lock to preserve existing nodes.
+- Interactive node additions wait for an active operation to release the lock rather than failing immediately; report its owner where available.
+- Keep exclusive locking and avoid automatically terminating an unknown or stopped lock holder.
+
 ## Unreleased — English manager menus
 
 - Present the 3x-ui manager and fixed-exit manager in English, with numbered options styled like the main menu.

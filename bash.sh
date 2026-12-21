@@ -768,7 +768,7 @@ add_single_node() {
             warn "Node $code - $name is already active."
             sleep 2
         else
-            run_locked add_one_checked "$code" "$name" "$port"
+            run_locked_wait add_one_checked "$code" "$name" "$port"
             read -r -p "Press Enter to return..."
         fi
     else
@@ -801,6 +801,25 @@ add_selected_nodes() {
     [ "$failures" -eq 0 ]
 }
 
+# This is a preview only; add_selected_nodes checks again after acquiring the lock.
+show_deployment_plan() {
+    local -n _plan=$1
+    local idx code name port
+    local -a existing=() pending=()
+    for idx in "${_plan[@]}"; do
+        IFS=':' read -r code name port <<< "${NODES[$idx]}"
+        if [ -f "$(node_conf "$code" "$port")" ]; then existing+=("$code"); else pending+=("$code"); fi
+    done
+    echo "  Existing (skip): ${existing[*]:-none}"
+    echo "  Missing (to add): ${pending[*]:-none}"
+    if [ "${#pending[@]}" -eq 0 ]; then
+        ok "All selected countries already have node configurations; nothing to add."
+        return 1
+    fi
+    echo "  [i] Status is checked again after the operation lock is acquired."
+    return 0
+}
+
 bulk_add_nodes() {
     check_root
     draw_header
@@ -814,7 +833,7 @@ bulk_add_nodes() {
     case "$bulk_opt" in
         1)
             warn "Deploying ALL uninstalled nodes (har node yek pin-e jadid migirad)..."
-            if run_locked add_selected_nodes ORDER; then ok "Full deployment sequence complete!"; fi
+            if run_locked_wait add_selected_nodes ORDER; then ok "Full deployment sequence complete!"; fi
             ;;
         2)
             list_locations
@@ -837,13 +856,15 @@ bulk_add_nodes() {
                 fi
             done
             if [ ${#wanted[@]} -eq 0 ]; then err "Hich index/code-e motabegi peida nashod."; sleep 2; return; fi
-            if run_locked add_selected_nodes wanted; then ok "Custom batch deployment complete!"; fi
+            if run_locked_wait add_selected_nodes wanted; then ok "Custom batch deployment complete!"; fi
             ;;
         3)
             # shellcheck disable=SC2034  # estefade az tarigh-e nameref dar add_selected_nodes
             local -a main_list=("02" "03" "04" "08" "12" "13" "15" "17" "36" "37")
-            warn "Deploying Main Countries..."
-            if run_locked add_selected_nodes main_list; then ok "Main Countries deployment complete!"; fi
+            warn "Checking Main Countries (existing nodes will not be changed)..."
+            if show_deployment_plan main_list; then
+                if run_locked_wait add_selected_nodes main_list; then ok "Main Countries deployment complete!"; fi
+            fi
             ;;
         *) return ;;
     esac
@@ -2015,6 +2036,65 @@ lock_node_operations() {
     exec 9>"${NODE_APP_LOCK_FILE:-/run/lock/node-app.lock}" || return 1
     flock -n 9 || { warn "Another node operation is running; this action is unavailable for now. The menu remains accessible."; return 1; }
 }
+
+# Report kernel lock holders, not just programs that happen to have the file open.
+report_node_lock_owner() {
+    python3 -c '
+import os
+try:
+    st=os.fstat(9)
+    found=set()
+    with open("/proc/locks", encoding="ascii") as f:
+        for line in f:
+            fields=line.split()
+            if len(fields)<6 or fields[1]!="FLOCK" or fields[2]=="->": continue
+            try:
+                major,minor,inode=fields[5].split(":")
+                if (int(major,16),int(minor,16),int(inode)) != (os.major(st.st_dev),os.minor(st.st_dev),st.st_ino): continue
+                pid=int(fields[4])
+                if pid in found or pid<=0: continue
+                found.add(pid)
+                try:
+                    with open("/proc/%d/comm" % pid, encoding="utf-8", errors="replace") as namefile:
+                        name=namefile.read(100).strip()
+                    with open("/proc/%d/status" % pid, encoding="utf-8", errors="replace") as statusfile:
+                        state=next((x.split(":",1)[1].strip() for x in statusfile if x.startswith("State:")),"unknown")
+                except OSError: name="unknown"; state="unknown"
+                name="".join(c if c.isalnum() or c in "-_." else "?" for c in name)
+                print("  Lock owner: PID %d | %s | %s" % (pid,name,state))
+                if state.startswith(("T", "t")):
+                    print("  The owner is stopped; resume its original session or investigate it safely.")
+            except (ValueError,IndexError): pass
+    if not found: print("  Lock owner could not be identified; another operation may still be active.")
+except OSError:
+    print("  Lock owner information is unavailable.")
+' >&2 || true
+}
+
+# Interactive additions queue rather than fail while another node mutation runs.
+# Noninteractive callers retain the existing fail-fast behavior.
+run_locked_wait() (
+    [ "${EUID}" -eq 0 ] || [ -n "${NODE_APP_LOCK_FILE:-}" ] || { "$@"; exit $?; }
+    have flock || { err "flock is required"; exit 1; }
+    exec 9>"${NODE_APP_LOCK_FILE:-/run/lock/node-app.lock}" || exit 1
+    if ! flock -n 9; then
+        if [ ! -t 0 ]; then
+            warn "Another node operation is running; no changes were made."
+            report_node_lock_owner
+            exit 1
+        fi
+        warn "Another node operation holds the lock. Waiting automatically; no changes made yet."
+        report_node_lock_owner
+        warn "The selected nodes will start automatically when the lock is released. Press Ctrl+C to cancel waiting."
+        trap 'exit 130' INT TERM
+        while ! flock -w 15 9; do
+            warn "Still waiting for the node operation lock..."
+        done
+        trap - INT TERM
+        ok "Lock acquired. Checking existing nodes again."
+    fi
+    "$@"
+)
 
 # Subshell guarantees the descriptor and lock are released when the action ends.
 run_locked() (

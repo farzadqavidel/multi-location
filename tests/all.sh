@@ -26,4 +26,8 @@ echo
 python3 "$HERE/test_native_terminal.py" || rc=1
 echo
 bash "$HERE/xui-return.sh" || rc=1
+echo
+bash "$HERE/bulk-existing.sh" || rc=1
+echo
+python3 "$HERE/test_wait_lock.py" || rc=1
 exit "$rc"
