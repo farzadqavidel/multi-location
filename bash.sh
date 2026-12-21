@@ -313,7 +313,8 @@ start_node() {
     conf=$(node_conf "$code" "$port")
     [ -f "$conf" ] || return 1
     stop_node "$code" "$port"
-    sudo -u "$(tor_user)" tor -f "$conf" > /dev/null 2>&1 &
+    # Tor can outlive this command; never let it inherit the operation lock.
+    sudo -u "$(tor_user)" tor -f "$conf" 9>&- > /dev/null 2>&1 &
     return 0
 }
 
@@ -1394,7 +1395,7 @@ optimizer_temp_start() {
     chown -R "$user:$user" "$dir" || return 1
     # Root opens the diagnostic log intentionally.
     # shellcheck disable=SC2024
-    sudo -u "$user" tor -f "$conf" > "$dir/start.log" 2>&1 || return 1
+    sudo -u "$user" tor -f "$conf" 9>&- > "$dir/start.log" 2>&1 || return 1
     [ -s "$dir/tor.pid" ] || return 1
     ( PROBE_TIMEOUT=10; wait_socks "$port" 6 )
 }

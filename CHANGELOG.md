@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — lock handling
+
+- Prevent Tor processes from inheriting the node-app operation lock.
+
 ## Unreleased — 3x-ui and speed optimizer
 
 - Add token-authenticated 3x-ui management with TLS, tracked objects, pre-change backups and explicit confirmation.
