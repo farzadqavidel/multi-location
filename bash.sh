@@ -1688,6 +1688,11 @@ def main():
                 if not state['countries']: print('  Hanooz keshvari ezafe nashode ast.')
                 for code, rec in sorted(state['countries'].items()):
                     print('  ' + color('1;36', code) + '  |  inbound port: ' + str(rec.get('port','?')) + '  |  ' + str(rec.get('phase','?')))
+                print(color('1;34', '  ──────────────────────────────────────────────────────'))
+                choice('0', 'Bazgasht be menu-ye 3x-ui', '1;31')
+                while True:
+                    if clean_input(input('\n  Entekhab [0]: '))=='0': break
+                    print('  ' + color('1;33','[!]') + ' Baraye bazgasht 0 ra vared konid.')
             else:
                 raise PanelError('Gozine naamotabar ast; 0 ta 7 ra vared konid.')
         except (PanelError, OSError, ValueError, KeyError) as exc:
@@ -2105,7 +2110,7 @@ EOF
             5) bulk_add_nodes ;;
             6) view_active_nodes ;;
             7) edit_delete_nodes ;;
-            8) xui_manage; read -r -p "Press Enter..." ;;
+            8) xui_manage ;;
             9) exit_manager ;;
             0) exit 0 ;;
             *) ;;

@@ -78,10 +78,28 @@ class Tests(unittest.TestCase):
             with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
                  patch.dict(ns, {'Panel':lambda *_:self.panel,'check_cert':lambda *_:('/cert','/key')}), \
                  patch.dict(ns, {'read_secret':lambda *_:'token'}), \
-                 patch.object(builtins,'input',side_effect=['https://panel.example/test','3','0']), \
+                 patch.object(builtins,'input',side_effect=['https://panel.example/test','3','0','0']), \
                  redirect_stdout(io.StringIO()) as out:
                 ns['main']()
             self.assertIn('[1]  »  Ezafe kardan-e keshvarha',out.getvalue())
+    def test_managed_countries_waits_for_explicit_return(self):
+        state={'panel':self.panel.base,'countries':{'US':{'port':20004,'phase':'complete'}}}
+        (Path(self.root)/'xui-managed.json').write_text(json.dumps(state))
+        output=io.StringIO()
+        answers=iter(['3','invalid','0','0'])
+        prompts=[]
+        def reply(prompt):
+            prompts.append((prompt,output.getvalue()))
+            return next(answers)
+        with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
+             patch.dict(ns, {'connect_panel':lambda *_:(self.panel,{'api':True,'certificate':True})}), \
+             patch.object(builtins,'input',side_effect=reply), redirect_stdout(output):
+            ns['main']()
+        self.assertEqual([x[0].strip() for x in prompts],['Entekhab [0-7]:','Entekhab [0]:','Entekhab [0]:','Entekhab [0-7]:'])
+        self.assertIn('US  |  inbound port: 20004  |  complete',prompts[1][1])
+        self.assertEqual(prompts[2][1].count('3X-UI MANAGER'),1)
+        self.assertIn('Baraye bazgasht 0 ra vared konid.',prompts[2][1])
+        self.assertEqual(prompts[3][1].count('3X-UI MANAGER'),2)
     def test_locked_mutation_reports_error_and_returns_to_menu(self):
         with open(os.path.join(self.root,'xui.lock'),'a') as held:
             fcntl.flock(held,fcntl.LOCK_EX | fcntl.LOCK_NB)
