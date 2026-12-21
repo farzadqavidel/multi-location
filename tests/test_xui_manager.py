@@ -81,7 +81,7 @@ class Tests(unittest.TestCase):
                  patch.object(builtins,'input',side_effect=['https://panel.example/test','3','0','0']), \
                  redirect_stdout(io.StringIO()) as out:
                 ns['main']()
-            self.assertIn('[1]  »  Ezafe kardan-e keshvarha',out.getvalue())
+            self.assertIn('[1] » Add Countries to 3x-ui',out.getvalue())
     def test_managed_countries_waits_for_explicit_return(self):
         state={'panel':self.panel.base,'countries':{'US':{'port':20004,'phase':'complete'}}}
         (Path(self.root)/'xui-managed.json').write_text(json.dumps(state))
@@ -95,10 +95,10 @@ class Tests(unittest.TestCase):
              patch.dict(ns, {'connect_panel':lambda *_:(self.panel,{'api':True,'certificate':True})}), \
              patch.object(builtins,'input',side_effect=reply), redirect_stdout(output):
             ns['main']()
-        self.assertEqual([x[0].strip() for x in prompts],['Entekhab [0-7]:','Entekhab [0]:','Entekhab [0]:','Entekhab [0-7]:'])
+        self.assertEqual([x[0].strip() for x in prompts],['Enter choice [0-7]:','Enter choice [0]:','Enter choice [0]:','Enter choice [0-7]:'])
         self.assertIn('US  |  inbound port: 20004  |  complete',prompts[1][1])
         self.assertEqual(prompts[2][1].count('3X-UI MANAGER'),1)
-        self.assertIn('Baraye bazgasht 0 ra vared konid.',prompts[2][1])
+        self.assertIn('Enter 0 to return.',prompts[2][1])
         self.assertEqual(prompts[3][1].count('3X-UI MANAGER'),2)
     def test_locked_mutation_reports_error_and_returns_to_menu(self):
         with open(os.path.join(self.root,'xui.lock'),'a') as held:
@@ -109,8 +109,8 @@ class Tests(unittest.TestCase):
                  patch.object(builtins,'input',side_effect=['https://panel.example/test','1','US','0']), \
                  redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
                 ns['main']()
-            self.assertIn('Ghofl-e 3x-ui dar estefade ast',err.getvalue())
-            self.assertGreaterEqual(out.getvalue().count('[1]  »  Ezafe kardan-e keshvarha'),2)
+            self.assertIn('3x-ui lock is in use',err.getvalue())
+            self.assertGreaterEqual(out.getvalue().count('[1] » Add Countries to 3x-ui'),2)
             self.assertEqual(self.panel.items,[])
     def test_country_choices_numbers_codes_all_and_cancel(self):
         with patch.object(builtins,'input',return_value='1, US'):
@@ -128,7 +128,7 @@ class Tests(unittest.TestCase):
              patch.object(builtins,'input',side_effect=['https://panel.example/test','1','\ufffd','0']), \
              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
             ns['main']()
-        self.assertIn('keyboard ra English',err.getvalue())
+        self.assertIn('English keyboard',err.getvalue())
         self.assertEqual(self.panel.items,[])
     def test_invalid_utf8_state_reports_path_and_preserves_file(self):
         Path(self.path).write_bytes(b'\xd9')
@@ -151,21 +151,21 @@ class Tests(unittest.TestCase):
         with patch.dict(ns, {'check_cert':lambda *_:('/cert','/key')}), redirect_stdout(io.StringIO()) as out:
             status=ns['check_connection'](self.panel)
         self.assertEqual(status,{'api':True,'certificate':True})
-        self.assertIn('Etesal-e HTTPS va API: MOVAFAGH',out.getvalue())
-        self.assertIn('Dastresi-e neveshtan test nashode',out.getvalue())
+        self.assertIn('HTTPS and API connection: SUCCESS',out.getvalue())
+        self.assertIn('Write access was not tested',out.getvalue())
         self.assertNotIn(self.panel.token,out.getvalue())
     def test_connection_check_reports_bad_certificate_without_claiming_cert_ready(self):
         def bad_cert(*_): raise ns['PanelError']('bad certificate')
         with patch.dict(ns, {'check_cert':bad_cert}), redirect_stdout(io.StringIO()) as out:
             status=ns['check_connection'](self.panel)
         self.assertEqual(status,{'api':True,'certificate':False})
-        self.assertIn('inbound TLS taeed nashod',out.getvalue())
+        self.assertIn('Inbound TLS certificate verification failed',out.getvalue())
     def test_connection_check_reports_api_failure(self):
         def bad_api(): raise ns['PanelError']('authentication failed')
         self.panel.inbounds=bad_api
         with redirect_stdout(io.StringIO()) as out:
             with self.assertRaises(ns['PanelError']) as err: ns['check_connection'](self.panel)
-        self.assertIn('Etesal be API barqarar nashod',out.getvalue())
+        self.assertIn('API connection failed',out.getvalue())
         self.assertIn('authentication failed',str(err.exception))
     def test_api_recheck_reports_latest_status(self):
         with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
@@ -175,12 +175,12 @@ class Tests(unittest.TestCase):
              redirect_stdout(io.StringIO()) as out:
             ns['main']()
         text=out.getvalue()
-        self.assertEqual(text.count('Etesal-e HTTPS va API: MOVAFAGH'),1)
+        self.assertEqual(text.count('HTTPS and API connection: SUCCESS'),1)
         self.assertEqual(text.count('CONNECTION CHECK'),1)
-        self.assertEqual(text.count('Status: API MOVAFAGH  |  TLS: TAEED SHOD'),2)
+        self.assertEqual(text.count('Status: API CONNECTED  |  TLS: VERIFIED'),2)
         lines=text.splitlines()
         for i, line in enumerate(lines):
-            if 'Status: API MOVAFAGH' in line:
+            if 'Status: API CONNECTED' in line:
                 self.assertTrue(lines[i-1].strip().startswith('║'))
                 self.assertTrue(lines[i+1].strip().startswith('╚'))
                 self.assertTrue(line.strip().startswith('║'))
@@ -191,7 +191,7 @@ class Tests(unittest.TestCase):
             status=ns['check_connection'](self.panel,verbose=False)
             ns['header']('3X-UI MANAGER',status)
         self.assertNotIn('CONNECTION CHECK',out.getvalue())
-        self.assertIn('Status: API MOVAFAGH  |  TLS: TAEED NASHOD',out.getvalue())
+        self.assertIn('Status: API CONNECTED  |  TLS: NOT VERIFIED',out.getvalue())
     def test_certificate_timeout_is_reported(self):
         cert=Path(self.root)/'cert.pem'; key=Path(self.root)/'key.pem'
         cert.touch(); key.touch()
@@ -207,7 +207,7 @@ class Tests(unittest.TestCase):
             def __init__(self,code): self.code=code
             def open(self,req,timeout): raise urllib.error.HTTPError(req.full_url,self.code,'error',None,None)
         panel=ns['Panel']('https://panel.example/test','token')
-        for status,expected in [(401,'admin scope'),(403,'admin scope'),(404,'base-path')]:
+        for status,expected in [(401,'admin permissions'),(403,'admin permissions'),(404,'base path')]:
             panel.opener=Opener(status)
             with self.assertRaises(ns['PanelError']) as err: panel.call('inbounds/list')
             self.assertIn(expected,str(err.exception))
@@ -234,7 +234,7 @@ class Tests(unittest.TestCase):
             ns['main']()
         self.assertEqual(seen,[('https://panel.example/test',token)])
         self.assertNotIn(token,again.getvalue())
-        self.assertIn('zakhire shode estefade',again.getvalue())
+        self.assertIn('Using saved panel credentials',again.getvalue())
     def test_failed_first_login_does_not_save_secret(self):
         class BadPanel(FakePanel):
             def inbounds(self): raise ns['PanelError']('invalid token')

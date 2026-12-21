@@ -50,7 +50,7 @@ IP_FIXED=$(awk '/^ExitNodes/ {print}' "$CONF")
 assert_contains "$IP_FIXED" '$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' "fingerprint-e CleanExit pin shod"
 assert_eq "$(state_get DE 9080 exit_ip)" "84.200.1.5" "state: IP-e sabet"
 assert_eq "$(cat "$DATA_DIR/DE_9080/last_ip.txt" 2>/dev/null)" "84.200.1.5" "last_ip.txt ham IP-e sabet"
-assert_contains "$OUT" "IP-e sabet ta'id shod" "verify-e 3-dar-khasti gozasht"
+assert_contains "$OUT" "Fixed IP verified" "verify-e 3-dar-khasti gozasht"
 
 echo "── E2E 2: IP digar avaz nemishavad ────────────────────────────────────"
 DISTINCT=""

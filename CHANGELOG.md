@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — English manager menus
+
+- Present the 3x-ui manager and fixed-exit manager in English, with numbered options styled like the main menu.
+- Translate panel connection, credential, selection, lock and error messages without changing panel operations.
+
 ## Unreleased — restore native terminal scrolling
 
 - Run interactive menus directly in the terminal and avoid clearing earlier output.

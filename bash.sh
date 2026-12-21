@@ -2,7 +2,7 @@
 # node-app (Fixed-Exit Edition)
 #
 # Taghirat-e asli nesbat be V4.5:
-#   - Bakhsh-e "Panel Integration" (Pasarguard / Marzban / x-ui API) KAMEL hazf shod.
+#   - Legacy panel integration was removed; the optional 3x-ui manager is defined below.
 #   - Har node dige IP-e "shansi" nemigirad: yek relay-e Tor-e movaf-egh entekhab,
 #     test, va ba fingerprint PIN mishavad (ExitNodes $FP + StrictNodes 1) ta IP sabet bemoonad.
 #   - Entekhab-e relay ba "quality score" ast: risk (stopforumspam / DNSBL) + flags-e Tor
@@ -375,15 +375,15 @@ state_get() {
 # 3) risk + score  4) entekhab-e behtarin (ba /24-e motafavet)
 choose_best_exit() {
     local code=$1 port=$2 n=${3:-$PROBE_SAMPLES} pool ip lat fp table
-    pool=$(pool_fetch "$code") || { err "Pool-e relay-ha baraye $code peida nashod."; return 1; }
+    pool=$(pool_fetch "$code") || { err "Relay pool for $code not found."; return 1; }
 
-    log "Sample-giri az ${n} exit-e ${code} ..."
+    log "Sampling ${n} exits for ${code} ..."
     table=$(mktemp)
     local samples
     samples=$(sample_exits "$port" "$n")
     if [ -z "$samples" ]; then
         rm -f "$table"
-        err "Hich exit-i javab nadad (shayad shabake baste ast)."
+        err "No exits responded; the network may be blocked."
         return 1
     fi
 
@@ -409,7 +409,7 @@ choose_best_exit() {
 
     if [ ! -s "$table" ]; then
         rm -f "$table"
-        err "Hich exit-e ghabele pin-i peida nashod (fingerprint map nashod)."
+        err "No exit could be pinned; no matching fingerprint found."
         return 1
     fi
 
@@ -473,7 +473,7 @@ verify_fixed() {
     local port=$1 expected=$2 i res ip distinct successes=0
     distinct=""
     for i in 1 2 3; do
-        res=$(probe_through "$port" 2>/dev/null) || { warn "verify: darkhast-e $i javab nadad."; continue; }
+        res=$(probe_through "$port" 2>/dev/null) || { warn "Verification request $i did not respond."; continue; }
         ip=${res% *}
         successes=$((successes + 1))
         case " $distinct " in *" $ip "*) ;; *) distinct+=" $ip" ;; esac
@@ -495,7 +495,7 @@ pin_node_impl() {
     write_torrc "$code" "$port" "ExitNodes {${code,,}}" || return 1
     start_node "$code" "$port" || return 1
     if ! wait_socks "$port" 120; then
-        err "Tor bala nayamad; log: ${datadir}/notices.log"
+        err "Tor failed to start; log: ${datadir}/notices.log"
         return 1
     fi
 
@@ -507,7 +507,7 @@ pin_node_impl() {
     head -n 6 <<< "$ranked" | awk -F'\t' '{
         printf "    %-16s %-13s %-5s %-6s %-8s %s\n", $2, substr($3,1,12), $4, $5"ms", $7, $6 }'
 
-    chosen=$(select_pins "$ranked" "$PIN_POOL_SIZE") || { err "Entekhab-e pin shekast khord."; return 1; }
+    chosen=$(select_pins "$ranked" "$PIN_POOL_SIZE") || { err "Pin selection failed."; return 1; }
     best=$(head -n 1 <<< "$chosen")
     ip=${best##*|}          # ip akhar-e sotoon nist; joda-sazi payin
     ip=$(cut -d'|' -f3 <<< "$best")
@@ -518,22 +518,22 @@ pin_node_impl() {
     risk=${risk:-0}; score=${score:-0}
 
     if [ "$risk" -gt "$RISK_MAX" ]; then
-        warn "Behtarin gزینه risk=${risk} darad (had=${RISK_MAX}); hamoon pin mishavad vali IP-e ideali nist."
+        warn "Best candidate risk=${risk} (limit=${RISK_MAX}); it will be pinned but may not be ideal."
     fi
 
     line=$(exit_line_for_fps "$fps")
     write_torrc "$code" "$port" "$line" || return 1
     start_node "$code" "$port" || return 1
     if ! wait_socks "$port" 120; then
-        err "Pas az pin, Tor bala nayamad. Log: ${datadir}/notices.log"
+        err "Tor failed to start after pinning. Log: ${datadir}/notices.log"
         return 1
     fi
 
     if verify_fixed "$port" "$ip"; then
-        ok "IP-e sabet ta'id shod: ${ip}  (${nick})"
+        ok "Fixed IP verified: ${ip}  (${nick})"
     else
-        warn "IP sabet nashod; agar tor-geoipdb nasb nabashad ya relay daghal bashad in etefagh miyoftad."
-        warn "Barresi: apt-get install -y tor-geoipdb"
+        warn "Fixed IP verification failed; check tor-geoipdb and the selected relay."
+        warn "Check: apt-get install -y tor-geoipdb"
         [ "$PIN_MODE" = fixed ] && return 1
     fi
 
@@ -576,7 +576,7 @@ unpin_node() {
     write_torrc "$code" "$port" "ExitNodes {${code,,}}"
     start_node "$code" "$port"
     rm -f "$(node_state "$code" "$port")"
-    ok "${code} be halat-e keshvari bargasht (IP charkheshi)."
+    ok "${code} returned to country-based routing (rotating IP)."
 }
 
 # ================= BACKGROUND CRON JOB =================
@@ -772,7 +772,7 @@ add_single_node() {
             read -r -p "Press Enter to return..."
         fi
     else
-        err "Index-e naamtebar."
+        err "Invalid index."
         sleep 2
     fi
 }
@@ -939,7 +939,7 @@ edit_delete_nodes() {
         if run_locked delete_one_node "$code" "$port"; then ok "Node removed."; fi
         sleep 2
     else
-        err "Index-e naamtebar."; sleep 2
+        err "Invalid index."; sleep 2
     fi
 }
 
@@ -954,7 +954,7 @@ show_pins() {
         [ -f "$(node_conf "$code" "$port")" ] || continue
         ip=$(state_get "$code" "$port" exit_ip); fps=$(state_get "$code" "$port" fingerprints)
         risk=$(state_get "$code" "$port" risk); nick=$(state_get "$code" "$port" nickname)
-        [ -z "$ip" ] && ip="(charkheshi)" && nick="-" && risk="-"
+        [ -z "$ip" ] && ip="(rotating)" && nick="-" && risk="-"
         printf " %-4s %-4s %-16s %-9s %-16s %-10s %s\n" "$idx" "$code" "$name" "$port" "$ip" "$risk" "$nick"
     done
     echo -e "${BLUE}──────────────────────────────────────────────────────────────────────────────${NC}"
@@ -966,9 +966,9 @@ pick_node_interactive() {
     read -r -p "Select node index to re-pin: " sel
     [ -z "$sel" ] && return 1
     sel=$(printf "%02d" "$((10#$sel))" 2>/dev/null) || return 1
-    [[ -z "${NODES[$sel]}" ]] && { err "Index-e naamtebar."; return 1; }
+    [[ -z "${NODES[$sel]}" ]] && { err "Invalid index."; return 1; }
     IFS=':' read -r code name port <<< "${NODES[$sel]}"
-    [ -f "$(node_conf "$code" "$port")" ] || { err "In node nasb nist (aval option 4)."; return 1; }
+    [ -f "$(node_conf "$code" "$port")" ] || { err "This node is not installed (use option 4 first)."; return 1; }
     PIN_CODE="$code"; PIN_NAME="$name"; PIN_PORT="$port"
     return 0
 }
@@ -977,18 +977,18 @@ show_country_pool() {
     local code file rows
     read -r -p "Country code (e.g. DE): " code
     code=${code^^}
-    [ ${#code} -ne 2 ] && { err "Code bayad 2 harf bashad."; return; }
-    file=$(pool_fetch "$code") || { err "Pool peida nashod."; return; }
+    [ ${#code} -ne 2 ] && { err "Country code must be two letters."; return; }
+    file=$(pool_fetch "$code") || { err "Relay pool not found."; return; }
     rows=$(pool_rows "$file")
-    if [ -z "$rows" ]; then err "Hich relay-e exit-i baraye $code nist."; return; fi
-    echo -e "\n${WHITE}Top relays-e $code (bar asas-e consensus weight):${NC}"
+    if [ -z "$rows" ]; then err "No exit relays found for $code."; return; fi
+    echo -e "\n${WHITE}Top relays for $code (by consensus weight):${NC}"
     echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────${NC}"
     printf " %-13s %-16s %-9s %-8s %s\n" "fingerprint" "exit IP" "cw" "uptime" "relay"
     echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────${NC}"
     head -n 12 <<< "$rows" | awk -F'\t' '{ printf " %-13s %-16s %-9s %-8s %s\n", substr($1,1,11), ($3==""?"-":$3), $4, $5"h", $2 }'
     echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────${NC}"
     local total; total=$(wc -l <<< "$rows")
-    echo -e " ${YELLOW}${total} relay-e exit-e zende baraye ${code}${NC}\n"
+    echo -e " ${YELLOW}${total} live exit relays for ${code}${NC}\n"
     read -r -p "Press Enter..."
 }
 
@@ -998,15 +998,15 @@ exit_settings() {
         echo -e "📌 ${MAGENTA}[ FIXED EXIT SETTINGS ]${NC}"
         echo -e "${BLUE}──────────────────────────────────────────────${NC}"
         echo -e "  Mode           : ${GREEN}$PIN_MODE${NC} (pool size: $PIN_POOL_SIZE)"
-        echo -e "  Risk limit     : ${GREEN}$RISK_MAX${NC} (0..100, kamtar = sakht-gir-tar)"
-        echo -e "  Samples        : ${GREEN}$PROBE_SAMPLES${NC} exit dar har entekhab"
+        echo -e "  Risk limit     : ${GREEN}$RISK_MAX${NC} (0..100; lower is stricter)"
+        echo -e "  Samples        : ${GREEN}$PROBE_SAMPLES${NC} exits per selection"
         echo -e "  SOCKS bind     : ${GREEN}$SOCKS_BIND${NC}"
         echo -e "  Circuit age    : ${GREEN}${MAX_CIRCUIT_DIRTINESS}s${NC}"
         echo -e "${BLUE}──────────────────────────────────────────────${NC}"
-        echo -e "  ${GREEN}[1]${NC} Mode = fixed (yek IP-e sabet — pishnahad)"
-        echo -e "  ${GREEN}[2]${NC} Mode = pool (2-3 relay; IP beyn-e anha charkhesh)"
-        echo -e "  ${GREEN}[3]${NC} Taghir-e risk limit / samples"
-        echo -e "  ${RED}[0]${NC} Back"
+        echo -e "  ${GREEN}[1]${NC} ${WHITE}»${NC} Fixed mode (one fixed IP; recommended)"
+        echo -e "  ${GREEN}[2]${NC} ${WHITE}»${NC} Pool mode (IP rotates between selected relays)"
+        echo -e "  ${GREEN}[3]${NC} ${WHITE}»${NC} Change risk limit / samples"
+        echo -e "  ${RED}[0]${NC} ${WHITE}»${NC} Back"
         echo -e "${BLUE}──────────────────────────────────────────────${NC}"
         local ch; read -r -p "Selected: " ch
         case "$ch" in
@@ -1022,7 +1022,7 @@ exit_settings() {
                [[ "$sm" =~ ^[0-9]+$ ]] && PROBE_SAMPLES="$sm"
                read -r -p "Circuit age (s) [$MAX_CIRCUIT_DIRTINESS]: " ca
                [[ "$ca" =~ ^[0-9]+$ ]] && MAX_CIRCUIT_DIRTINESS="$ca"
-               save_settings; ok "sabt shod" ;;
+               save_settings; ok "Settings saved" ;;
             0) return ;;
         esac
         sleep 1
@@ -1048,15 +1048,15 @@ exit_manager() {
         echo -e "📌 ${MAGENTA}[ FIXED EXIT IP MANAGER ]${NC}"
         echo -e "${BLUE}=============================================${NC}"
         show_pins
-        echo -e "  ${GREEN}[1]${NC} Re-pin yek node (IP-e behtar ba hamoon keshvar)"
-        echo -e "  ${GREEN}[2]${NC} Re-pin hame-ye node-ha"
-        echo -e "  ${GREEN}[3]${NC} Namayesh-e relay-pool-e yek keshvar"
-        echo -e "  ${GREEN}[4]${NC} Taghir-e tanzimat (fixed / pool, risk, samples)"
-        echo -e "  ${RED}[5]${NC} Bargardandan-e yek node be halat-e charkheshi (unpin)"
-        echo -e "  ${GREEN}[6]${NC} Optimize speed now (may change fixed IPs)"
-        echo -e "  ${GREEN}[7]${NC} Enable speed optimizer every 6 hours"
-        echo -e "  ${RED}[8]${NC} Disable speed optimizer schedule"
-        echo -e "  ${YELLOW}[0]${NC} Return to Main Menu"
+        echo -e "  ${GREEN}[1]${NC} ${WHITE}»${NC} Re-pin One Node (same country)"
+        echo -e "  ${GREEN}[2]${NC} ${WHITE}»${NC} Re-pin All Nodes"
+        echo -e "  ${GREEN}[3]${NC} ${WHITE}»${NC} View Country Relay Pool"
+        echo -e "  ${GREEN}[4]${NC} ${WHITE}»${NC} Change Settings (fixed / pool, risk, samples)"
+        echo -e "  ${RED}[5]${NC} ${WHITE}»${NC} Return One Node to Rotating Mode (unpin)"
+        echo -e "  ${GREEN}[6]${NC} ${WHITE}»${NC} Optimize speed now (may change fixed IPs)"
+        echo -e "  ${GREEN}[7]${NC} ${WHITE}»${NC} Enable speed optimizer every 6 hours"
+        echo -e "  ${RED}[8]${NC} ${WHITE}»${NC} Disable speed optimizer schedule"
+        echo -e "  ${YELLOW}[0]${NC} ${WHITE}»${NC} Return to Main Menu"
         echo -e "${BLUE}=============================================${NC}"
         local opt; read -r -p "Selected option: " opt
         case "$opt" in
@@ -1132,8 +1132,8 @@ def header(title, status=None):
     print('\n' + color('1;35', ' ╔════════════════════════════════════════════════════════╗'))
     print(color('1;35', ' ║') + color('1;36', '  ' + title.ljust(54)) + color('1;35', '║'))
     if status is not None:
-        api='MOVAFAGH' if status['api'] else 'NAMOVAFAGH'
-        cert='TAEED SHOD' if status['certificate'] else 'TAEED NASHOD'
+        api='CONNECTED' if status['api'] else 'FAILED'
+        cert='VERIFIED' if status['certificate'] else 'NOT VERIFIED'
         plain='  Status: API ' + api + '  |  TLS: ' + cert
         styled=('  ' + color('1;36', 'Status:') + ' API '
                 + color('1;32' if status['api'] else '1;31', api) + '  |  TLS: '
@@ -1142,30 +1142,30 @@ def header(title, status=None):
     print(color('1;35', ' ╚════════════════════════════════════════════════════════╝'))
 
 def choice(label, text, style='1;32'):
-    print('  ' + color(style, '[' + label + ']') + '  »  ' + text)
+    print('  ' + color(style, '[' + label + ']') + ' » ' + text)
 
 def clean_input(raw):
     if '\ufffd' in raw or any(0xDC80 <= ord(ch) <= 0xDCFF for ch in raw):
-        raise PanelError('Voroodi-e terminal UTF-8 nist; keyboard ra English konid va dobare vared konid.')
+        raise PanelError('Invalid UTF-8 terminal input; switch to an English keyboard and try again.')
     return raw.strip()
 
 
 def read_secret(prompt):
     # API tokens are ASCII. Read from the terminal without echo and show one
     # asterisk per byte. Never fall back to visibly echoing a secret.
-    if not sys.stdin.isatty(): raise PanelError('Terminal baraye vorood-e amn-e token lazem ast.')
+    if not sys.stdin.isatty(): raise PanelError('A terminal is required for secure token entry.')
     fd=sys.stdin.fileno()
     try:
         original=termios.tcgetattr(fd)
     except (termios.error, OSError) as exc:
-        raise PanelError('Terminal-e amn baraye vorood-e token dar dastres nist.') from exc
+        raise PanelError('Secure terminal input is unavailable.') from exc
     chars=bytearray(); bad=False
     try:
         tty.setcbreak(fd)
         print(prompt,end='',flush=True)
         while True:
             c=os.read(fd,1)
-            if not c or c==b'\x04': raise EOFError('Vorood-e token laghv shod.')
+            if not c or c==b'\x04': raise EOFError('Token entry cancelled.')
             if c in (b'\n',b'\r'): break
             if c in (b'\x7f',b'\b'):
                 if chars:
@@ -1182,7 +1182,7 @@ def read_secret(prompt):
         termios.tcsetattr(fd,termios.TCSADRAIN,original)
         print('',flush=True)
     if bad:
-        raise PanelError('Token faghat bayad karakakter-e English dashte bashad; dobare vared konid.')
+        raise PanelError('The token must contain ASCII characters only; try again.')
     return chars.decode('ascii')
 
 def obj(value):
@@ -1217,19 +1217,19 @@ class Panel:
                 if len(raw) > 8*1024*1024: raise PanelError('Panel response too large')
                 return require(json.loads(raw))
         except UnicodeDecodeError as exc:
-            raise PanelError('Pasokh-e API-e panel UTF-8 motabar nist (' + endpoint + '); hich taghiri dade nashod.') from exc
+            raise PanelError('Panel API returned invalid UTF-8 (' + endpoint + '); no changes were made.') from exc
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403):
-                raise PanelError('Dastresi rad shod (HTTP ' + str(exc.code) + '); API token va admin scope ra check konid.') from exc
+                raise PanelError('Access denied (HTTP ' + str(exc.code) + '); check the API token and admin permissions.') from exc
             if exc.code == 404:
-                raise PanelError('API peida nashod (HTTP 404); address, base-path va version-e panel ra check konid.') from exc
-            raise PanelError('Panel API khata dad (HTTP ' + str(exc.code) + ', ' + endpoint + ').') from exc
+                raise PanelError('API not found (HTTP 404); check the URL, base path and panel version.') from exc
+            raise PanelError('Panel API error (HTTP ' + str(exc.code) + ', ' + endpoint + ').') from exc
         except urllib.error.URLError as exc:
             if isinstance(exc.reason, ssl.SSLCertVerificationError):
-                raise PanelError('Ghovahi HTTPS-e panel motabar nist ya ba domain yeksan nist.') from exc
-            raise PanelError('Etesal be panel barqarar nashod; domain, port va shabake ra check konid.') from exc
+                raise PanelError('Panel HTTPS certificate is invalid or does not match the domain.') from exc
+            raise PanelError('Panel connection failed; check the domain, port and network.') from exc
         except (ValueError, OSError) as exc:
-            raise PanelError('Pasokh-e API-e panel ghabele khandan nist (' + endpoint + ').') from exc
+            raise PanelError('Panel API returned an unreadable response (' + endpoint + ').') from exc
     def inbounds(self):
         result = obj(self.call('inbounds/list'))
         if not isinstance(result, list): raise PanelError('Unsupported inbound API response')
@@ -1277,25 +1277,25 @@ def check_cert(panel):
 def check_connection(panel, verbose=True):
     if verbose:
         header('CONNECTION CHECK')
-        print('  ' + color('1;36', '[*]') + ' Dar hale barrasi-e HTTPS va API ...', flush=True)
+        print('  ' + color('1;36', '[*]') + ' Checking HTTPS and API connection ...', flush=True)
     try:
         inbounds=panel.inbounds()
     except (PanelError, OSError, ValueError) as exc:
-        if verbose: print('  ' + color('1;31', '[X]') + ' Etesal be API barqarar nashod.')
-        raise PanelError('Etesal namovafagh: ' + str(exc)) from exc
+        if verbose: print('  ' + color('1;31', '[X]') + ' API connection failed.')
+        raise PanelError('Connection failed: ' + str(exc)) from exc
     if verbose:
-        print('  ' + color('1;32', '[+]') + ' Etesal-e HTTPS va API: MOVAFAGH')
+        print('  ' + color('1;32', '[+]') + ' HTTPS and API connection: SUCCESS')
         print('  ' + color('1;36', '[i]') + ' Panel: ' + panel.domain)
-        print('  ' + color('1;36', '[i]') + ' Inbound dar lahze-ye test: ' + str(len(inbounds)))
-        print('  ' + color('1;36', '[i]') + ' Dastresi-e neveshtan test nashode; admin token lazam ast.')
+        print('  ' + color('1;36', '[i]') + ' Inbounds at time of check: ' + str(len(inbounds)))
+        print('  ' + color('1;36', '[i]') + ' Write access was not tested; an admin token is required.')
     try:
         check_cert(panel)
     except (PanelError, OSError, ValueError) as exc:
         if verbose:
-            print('  ' + color('1;33', '[!]') + ' Ghovahi baraye inbound TLS taeed nashod: ' + str(exc))
-            print('  ' + color('1;33', '[!]') + ' Pish az sakht inbound, certificate panel ra barrasi konid.')
+            print('  ' + color('1;33', '[!]') + ' Inbound TLS certificate verification failed: ' + str(exc))
+            print('  ' + color('1;33', '[!]') + ' Check the panel certificate before creating inbounds.')
         return {'api':True, 'certificate':False}
-    if verbose: print('  ' + color('1;32', '[+]') + ' Ghovahi va key-e panel baraye inbound TLS: TAEED SHOD')
+    if verbose: print('  ' + color('1;32', '[+]') + ' Panel certificate and key for inbound TLS: VERIFIED')
     return {'api':True, 'certificate':True}
 
 def broad(rule):
@@ -1343,7 +1343,7 @@ def credential_directory(root, create=False):
     try: info=os.lstat(folder)
     except FileNotFoundError: return None
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-        raise PanelError('Poushe-ye private bayad directory-e vaqe-i ba owner-e ejra va dastresi 700 bashad: ' + folder)
+        raise PanelError('Private directory must be a real directory owned by the current user with mode 700: ' + folder)
     return folder
 
 def load_credentials(root):
@@ -1353,22 +1353,22 @@ def load_credentials(root):
     try:
         fd=os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except FileNotFoundError: return None
-    except OSError as exc: raise PanelError('File-e vorood ghabel-e baz kardan-e amn nist; symlink mojaz nist.') from exc
+    except OSError as exc: raise PanelError('Cannot safely open credentials file; symlinks are not allowed.') from exc
     try:
         info=os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > 16384:
-            raise PanelError('Owner ya permission-e file-e vorood amn nist; file bayad 600 va faghat baraye owner bashad.')
+            raise PanelError('Unsafe credentials file owner or permissions; use mode 600.')
         with os.fdopen(fd,'r',encoding='utf-8') as f:
             fd=-1
             data=json.load(f)
     except (UnicodeDecodeError, ValueError) as exc:
-        raise PanelError('File-e vorood kharab ast; backup begirid va az baznevisi-e khodkar khodari shod.') from exc
+        raise PanelError('Credentials file is corrupt; back it up. It was not overwritten.') from exc
     finally:
         if fd!=-1: os.close(fd)
     if not isinstance(data,dict) or not isinstance(data.get('url'),str) or not isinstance(data.get('token'),str):
-        raise PanelError('File-e vorood saakhtar-e motabar nadarad; taghiri dade nashod.')
+        raise PanelError('Credentials file has an invalid format; no changes were made.')
     if not data['url'] or not data['token'] or len(data['token'])>4096 or any(ord(c)<33 or ord(c)>126 for c in data['token']):
-        raise PanelError('Address ya token-e zakhire shode motabar nist; taghiri dade nashod.')
+        raise PanelError('Saved URL or token is invalid; no changes were made.')
     return data
 
 def save_credentials(root, url, token):
@@ -1416,7 +1416,7 @@ def get_choices(prompt, options):
     codes=sorted(options)
     header('SELECT COUNTRIES')
     if not codes:
-        print('  [!] Hich keshvar-e ghabele entekhabi peida nashod.')
+        print('  [!] No countries are available to select.')
         return []
     for number, code in enumerate(codes, 1):
         item=options[code]
@@ -1424,9 +1424,9 @@ def get_choices(prompt, options):
         flag=item.get('flag', '') if isinstance(item,dict) else ''
         choice(str(number).zfill(2), (flag + ' ' if flag else '') + code + ' - ' + name, '1;36')
     print(color('1;34', '  ──────────────────────────────────────────────────────'))
-    choice('99', 'Hame-ye keshvarha (ALL)', '1;33')
-    choice('0', 'Bazgasht', '1;31')
-    print('\n  Mesal: 1,3  ya  US,CA  |  ALL = hame')
+    choice('99', 'All countries (ALL)', '1;33')
+    choice('0', 'Back', '1;31')
+    print('\n  Example: 1,3 or US,CA  |  ALL = all countries')
     raw=clean_input(input('  ' + prompt + ' [0 / 99 / codes]: ')).upper()
     if not raw or raw=='0': return []
     if raw in ('ALL','99'): return codes
@@ -1437,7 +1437,7 @@ def get_choices(prompt, options):
             code=codes[int(part)-1]
         else:
             code=part
-        if code not in options: raise PanelError('Entekhab naamotabar ast: ' + part + '; hich taghiri dade nashod.')
+        if code not in options: raise PanelError('Invalid selection: ' + part + '; no changes were made.')
         if code not in chosen: chosen.append(code)
     return chosen
 
@@ -1446,7 +1446,7 @@ def load_state(path, panel):
     try:
         with open(path, encoding='utf-8') as f: state=json.load(f)
     except UnicodeDecodeError as exc:
-        raise PanelError('File-e state UTF-8 motabar nist: ' + path + '. Az file backup begirid; pak nakonid.') from exc
+        raise PanelError('State file is not valid UTF-8: ' + path + '. Back up the file; do not delete it.') from exc
     if state.get('panel') != panel.base or not isinstance(state.get('countries'),dict):
         raise PanelError('State belongs to another panel or is invalid; no changes made')
     return state
@@ -1465,8 +1465,8 @@ def add_countries(panel, root, state, path, codes, nodes):
     header('CONFIRM ADD')
     for c,(ib,_,_) in plans:
         print('  ' + color('1;32', c) + '  |  inbound: ' + str(ib['port']) + '  ->  SOCKS: ' + str(nodes[c]['port']))
-    print('\n  [!] Xray momken ast reload/restart shavad; client sakhte nemishavad.')
-    if clean_input(input('  Baraye taid YES benevisid: ')) != 'YES': print('  Amaliat laghv shod.'); return
+    print('\n  [!] Xray may reload or restart; no clients will be created.')
+    if clean_input(input('  Type YES to confirm: ')) != 'YES': print('  Operation cancelled.'); return
     backup(root,config,ins)
     # Refuse concurrent external edits, rather than overwrite them.
     fresh,_=panel.template()
@@ -1487,7 +1487,7 @@ def add_countries(panel, root, state, path, codes, nodes):
         except Exception as exc:
             raise PanelError(f'{code}: inbound {ident} created; update may be partial. State and backup retained; inspect panel before retry. {exc}') from exc
         state['countries'][code]['phase']='complete'; atomic(path,state); config=new
-        print('  ' + color('1;32', '[+]') + ' ' + code + ' ezafe shod.')
+        print('  ' + color('1;32', '[+]') + ' ' + code + ' added.')
 
 def del_countries(panel, root, state, path, codes):
     if not codes: return
@@ -1509,8 +1509,8 @@ def del_countries(panel, root, state, path, codes):
         if countref(config,rec['outboundTag'])!=2 or countref(config,rec['inboundTag'])!=1:
             raise PanelError(c+': managed tags have additional references')
     header('CONFIRM DELETE')
-    print('  Hazf-e inbound, outbound va routing: ' + ', '.join(codes))
-    if clean_input(input('  Baraye taid DELETE benevisid: ')) != 'DELETE': print('  Amaliat laghv shod.'); return
+    print('  Delete inbound, outbound and routing: ' + ', '.join(codes))
+    if clean_input(input('  Type DELETE to confirm: ')) != 'DELETE': print('  Operation cancelled.'); return
     backup(root,config,ins)
     fresh,_=panel.template()
     if fresh != config or stable_inbounds(panel.inbounds())!=stable_inbounds(ins): raise PanelError('Panel changed during confirmation; retry')
@@ -1528,7 +1528,7 @@ def del_countries(panel, root, state, path, codes):
         if not now or now.get('tag')!=rec['inboundTag'] or obj(now.get('settings') or {}).get('clients') or now.get('clientStats'):
             raise PanelError(c+': inbound changed after route removal; inspect panel and backup')
         panel.delete(rec['id']); del state['countries'][c]; atomic(path,state); config=new
-        print('  ' + color('1;32', '[+]') + ' ' + c + ' hazf shod.')
+        print('  ' + color('1;32', '[+]') + ' ' + c + ' deleted.')
 
 
 def panel_lock_owners(path):
@@ -1573,14 +1573,14 @@ def show_panel_lock(root):
     header('3X-UI LOCK STATUS')
     free,owners=panel_lock_summary(root)
     if free:
-        print('  ' + color('1;32','[+]') + ' Ghofl azad ast; mitavanid amaliat ra shoroo konid.')
+        print('  ' + color('1;32','[+]') + ' Lock is available; operations may proceed.')
     else:
-        print('  ' + color('1;33','[!]') + ' Ghofl dar ekhtiar-e pardazesh-e digar ast.')
+        print('  ' + color('1;33','[!]') + ' The lock is held by another process.')
         if owners:
             for pid,name in owners: print('  ' + color('1;36','[i]') + ' PID: ' + str(pid) + '  |  process: ' + name)
-        else: print('  [i] PID az /proc/locks ghabel-e tashkhis nabood.')
-        print('  Session-e ghabli ra bebandid; file-e ghofl ra pak nakonid.')
-        print('  Agar motmaen nistid, PID ra be poshtibani neshan dahid.')
+        else: print('  [i] Could not identify the PID from /proc/locks.')
+        print('  Check the previous session; do not delete the lock file.')
+        print('  If unsure, share the PID with support.')
 
 @contextmanager
 def panel_mutation_lock(root):
@@ -1590,8 +1590,8 @@ def panel_mutation_lock(root):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             owners=panel_lock_owners(os.path.join(root,'xui.lock'))
-            info=', '.join('PID '+str(pid)+' ('+name+')' for pid,name in owners) if owners else 'PID namaloom'
-            raise PanelError('Ghofl-e 3x-ui dar estefade ast: ' + info + '. Hich taghiri dade nashod. Baraye barrasi gozine 5 ra bezanid.') from exc
+            info=', '.join('PID '+str(pid)+' ('+name+')' for pid,name in owners) if owners else 'PID unknown'
+            raise PanelError('3x-ui lock is in use: ' + info + '. No changes were made. Select option 5 for details.') from exc
         try:
             yield
         finally:
@@ -1603,16 +1603,16 @@ def connect_panel(root, path, force_new=False):
     while True:
         if current is None:
             header('3X-UI MANAGER - CONNECT')
-            print('  Panel bayad rooye hamin server va HTTPS motabar dashte bashad.')
-            print('  Address va token pas az etesal, local va faghat baraye root zakhire mishavand.')
-            print('  Token encrypt nemishavad; an ra baraye kasi ersal nakonid.\n')
-            url=clean_input(input('  Panel URL (https://domain:port/base-path; 0 = bazgasht): '))
+            print('  The panel must be on this server with valid HTTPS.')
+            print('  After connecting, the URL and token are saved locally with restricted access.')
+            print('  The token is stored unencrypted. Do not share it.\n')
+            url=clean_input(input('  Panel URL (https://domain:port/base-path; 0 = back): '))
             if not url or url=='0': return None
             token=clean_input(read_secret('  Admin API token: '))
-            if not token: raise PanelError('Token khali ast.')
+            if not token: raise PanelError('Token cannot be empty.')
             current={'url':url,'token':token}
         else:
-            print('  ' + color('1;36','[*]') + ' Etelaat-e panel-e zakhire shode estefade mishavad.')
+            print('  ' + color('1;36','[*]') + ' Using saved panel credentials.')
         try:
             panel=Panel(current['url'],current['token'])
             status=check_connection(panel)
@@ -1621,16 +1621,16 @@ def connect_panel(root, path, force_new=False):
         except (PanelError, OSError, ValueError) as exc:
             print('\n  ' + color('1;31','[!]') + ' ' + str(exc))
             print(color('1;34', '  ──────────────────────────────────────────────────────'))
-            choice('1', 'Talash-e mojaddad', '1;36')
-            choice('2', 'Taghir-e address / token', '1;33')
-            choice('0', 'Bazgasht', '1;31')
-            opt=clean_input(input('  Entekhab [0-2]: '))
+            choice('1', 'Retry connection', '1;36')
+            choice('2', 'Change URL / token', '1;33')
+            choice('0', 'Back', '1;31')
+            opt=clean_input(input('  Enter choice [0-2]: '))
             if opt=='1': continue
             if opt=='2': current=None; continue
             return None
         if saved is None or current != saved:
             save_credentials(root,panel.base,current['token'])
-            print('  ' + color('1;32','[+]') + ' Address va token ba dastresi mahdud zakhire shod.')
+            print('  ' + color('1;32','[+]') + ' URL and token saved with restricted access.')
         return panel,status
 
 def main():
@@ -1642,26 +1642,26 @@ def main():
     while True:
         header('3X-UI MANAGER', status)
         print(color('1;34', '  ──────────────────────────────────────────────────────'))
-        choice('1', 'Ezafe kardan-e keshvarha be 3x-ui')
-        choice('2', 'Hazf-e keshvarhaye sakhte-shode', '1;33')
-        choice('3', 'Namayesh-e keshvarhaye modiriyat-shode', '1;36')
-        choice('4', 'Barrasi-e dobare etesal va certificate', '1;35')
-        choice('5', 'Vaziyat-e ghofl va PID-e pardazesh', '1;33')
-        choice('6', 'Taghir-e address ya API token', '1;36')
-        choice('7', 'Hazf-e etelaat-e vorood-e zakhire shode', '1;31')
+        choice('1', 'Add Countries to 3x-ui')
+        choice('2', 'Delete Managed Countries', '1;33')
+        choice('3', 'View Managed Countries', '1;36')
+        choice('4', 'Recheck Connection and Certificate', '1;35')
+        choice('5', 'View Lock Status and Process ID', '1;33')
+        choice('6', 'Change Panel URL or API Token', '1;36')
+        choice('7', 'Delete Saved Credentials', '1;31')
         print(color('1;34', '  ──────────────────────────────────────────────────────'))
-        choice('0', 'Bazgasht be menu-ye asli', '1;31')
+        choice('0', 'Return to Main Menu', '1;31')
         try:
-            action=clean_input(input('\n  Entekhab [0-7]: '))
+            action=clean_input(input('\n  Enter choice [0-7]: '))
             if action=='0': return
             if action=='1':
-                nodes=fixed_nodes(); codes=get_choices('Ezafe',nodes)
+                nodes=fixed_nodes(); codes=get_choices('Add',nodes)
                 if codes:
                     with panel_mutation_lock(root):
                         state=load_state(path,panel)
                         add_countries(panel,root,state,path,codes,nodes)
             elif action=='2':
-                state=load_state(path,panel); codes=get_choices('Hazf',state['countries'])
+                state=load_state(path,panel); codes=get_choices('Delete',state['countries'])
                 if codes:
                     with panel_mutation_lock(root):
                         state=load_state(path,panel)
@@ -1669,10 +1669,10 @@ def main():
                             raise PanelError('Managed countries changed; review the list and retry.')
                         del_countries(panel,root,state,path,codes)
             elif action=='7':
-                print('  [!] Faghat address va token pak mishavand; node, inbound va routing dast nemikhorand.')
-                if clean_input(input('  Baraye taid DELETE benevisid: '))=='DELETE':
-                    if delete_credentials(root): print('  [+] Etelaat-e vorood pak shod.')
-                    else: print('  [i] Etelaat-e voroodi zakhire nashode ast.')
+                print('  [!] Only the URL and token will be deleted; nodes, inbounds and routes are unchanged.')
+                if clean_input(input('  Type DELETE to confirm: '))=='DELETE':
+                    if delete_credentials(root): print('  [+] Saved credentials deleted.')
+                    else: print('  [i] No credentials are saved.')
                     return
             elif action=='6':
                 changed=connect_panel(root,path,force_new=True)
@@ -1685,16 +1685,16 @@ def main():
             elif action=='3':
                 state=load_state(path,panel)
                 header('MANAGED COUNTRIES')
-                if not state['countries']: print('  Hanooz keshvari ezafe nashode ast.')
+                if not state['countries']: print('  No managed countries have been added yet.')
                 for code, rec in sorted(state['countries'].items()):
                     print('  ' + color('1;36', code) + '  |  inbound port: ' + str(rec.get('port','?')) + '  |  ' + str(rec.get('phase','?')))
                 print(color('1;34', '  ──────────────────────────────────────────────────────'))
-                choice('0', 'Bazgasht be menu-ye 3x-ui', '1;31')
+                choice('0', 'Return to 3x-ui Manager', '1;31')
                 while True:
-                    if clean_input(input('\n  Entekhab [0]: '))=='0': break
-                    print('  ' + color('1;33','[!]') + ' Baraye bazgasht 0 ra vared konid.')
+                    if clean_input(input('\n  Enter choice [0]: '))=='0': break
+                    print('  ' + color('1;33','[!]') + ' Enter 0 to return.')
             else:
-                raise PanelError('Gozine naamotabar ast; 0 ta 7 ra vared konid.')
+                raise PanelError('Invalid choice; enter a number from 0 to 7.')
         except (PanelError, OSError, ValueError, KeyError) as exc:
             print('\n  ' + color('1;31', '[!]') + ' ' + str(exc),file=sys.stderr)
 
