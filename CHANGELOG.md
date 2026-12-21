@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — skip existing 3x-ui countries
+
+- Adding countries skips complete, verified managed entries and previews only new countries.
+- Repeated ALL is a no-op; incomplete state, missing objects and unmanaged tag or route conflicts stop safely.
+
 ## Unreleased — selective re-pin
 
 - Select installed nodes by country code or ID, or use ALL with exclusions.

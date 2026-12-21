@@ -91,7 +91,10 @@ On the **same host**, with a compatible 3x-ui panel (API verified against 3.12.0
    show the last API/TLS status inside the header. Use option 4 to recheck without repeating
    the detailed output.
 4. Select numbered countries or country codes (comma-separated), or `99` / `ALL` for all. The manager previews the changes and
-   asks for confirmation. It creates an empty VLESS/TCP/TLS inbound named with
+   skips countries already tracked as complete after checking their managed objects. Only new
+   countries are previewed for confirmation; if all selected countries are already managed,
+   no panel changes are made. Incomplete state, missing tracked objects or unmanaged tag
+   conflicts stop the batch for manual review rather than overwriting them. It creates an empty VLESS/TCP/TLS inbound named with
    flag and country, a local SOCKS outbound and a matching inbound-tag route.
    **No clients are created**; add clients through 3x-ui before attempting to
    connect. Open the chosen TCP inbound ports in the firewall if necessary.

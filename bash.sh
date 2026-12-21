@@ -1596,15 +1596,44 @@ def load_state(path, panel):
 
 def add_countries(panel, root, state, path, codes, nodes):
     if not codes: return
-    ins=panel.inbounds(); config,testurl=panel.template(); cert,key=check_cert(panel)
-    if any(broad(x) for x in config['routing']['rules']): raise PanelError('Existing broad routing rule may shadow new rules; no changes made')
+    # Classify under the panel mutation lock using fresh panel and state data.
+    # A recorded complete item is skipped only if its three managed objects
+    # still exist in the expected locations; partial state requires review.
+    ins=panel.inbounds(); config,testurl=panel.template()
     tags={x.get('tag') for x in ins}; outs={x.get('tag') for x in config['outbounds']}
+    rules=config['routing']['rules']; already=[]; new_codes=[]
+    for c in dict.fromkeys(codes):
+        rec=state['countries'].get(c)
+        if c in state['countries']:
+            if not isinstance(rec,dict) or rec.get('phase')!='complete':
+                raise PanelError(c+': managed state is incomplete; inspect the panel and backup before retrying. No new countries were added.')
+            itag='node-app-in-'+c; otag='node-app-'+c
+            matching_in=[i for i in ins if i.get('tag')==itag]
+            matching_out=[o for o in config['outbounds'] if o.get('tag')==otag]
+            matching_rule=[r for r in rules if r.get('inboundTag')==[itag] and r.get('outboundTag')==otag]
+            if (rec.get('inboundTag')!=itag or rec.get('outboundTag')!=otag
+                or len(matching_in)!=1 or len(matching_out)!=1 or len(matching_rule)!=1
+                or matching_in[0].get('id')!=rec.get('id') or matching_in[0].get('port')!=rec.get('port')):
+                raise PanelError(c+': managed objects are missing or changed; inspect the panel and backup before retrying. No new countries were added.')
+            already.append(c); continue
+        itag='node-app-in-'+c; otag='node-app-'+c
+        route_conflict=any(r.get('outboundTag')==otag or
+                           (isinstance(r.get('inboundTag'),list) and itag in r['inboundTag']) or
+                           r.get('inboundTag')==itag for r in rules)
+        if itag in tags or otag in outs or route_conflict:
+            raise PanelError('Conflicting unmanaged tag for '+c+'; inspect the panel. No new countries were added.')
+        new_codes.append(c)
+    if already:
+        print('  ' + color('1;36','[i]') + ' Already managed; skipping: ' + ', '.join(already))
+    if not new_codes:
+        print('  ' + color('1;32','[+]') + ' No new countries to add; existing settings are unchanged.')
+        return
+    if any(broad(x) for x in rules): raise PanelError('Existing broad routing rule may shadow new rules; no changes made')
+    cert,key=check_cert(panel)
     used={x.get('port') for x in ins if isinstance(x.get('port'),int)}
     plans=[]
-    for c in codes:
-        if c in state['countries'] or 'node-app-in-'+c in tags or 'node-app-'+c in outs: raise PanelError('Already managed or conflicting tag: '+c)
+    for c in new_codes:
         n=nodes[c]; p=alloc_port(used); plans.append((c,build(c,n['name'],n['flag'],n['port'],p,panel.domain,cert,key)))
-    if not plans: return
     header('CONFIRM ADD')
     for c,(ib,_,_) in plans:
         print('  ' + color('1;32', c) + '  |  inbound: ' + str(ib['port']) + '  ->  SOCKS: ' + str(nodes[c]['port']))

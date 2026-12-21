@@ -43,6 +43,65 @@ class Tests(unittest.TestCase):
         self.assertEqual([x['tag'] for x in self.panel.items],['node-app-in-SG'])
         self.assertEqual([o['tag'] for o in self.panel.cfg['outbounds']],['direct','blocked','node-app-SG'])
         self.assertIn('SG',self.state['countries']); self.assertNotIn('US',self.state['countries'])
+    def test_add_all_skips_managed_and_adds_only_new_without_touching_existing(self):
+        self.add(('US',))
+        self.panel.items[0]['settings']['clients']=[{'id':'existing-client'}]
+        before_inbound=copy.deepcopy(self.panel.items[0]); before_state=copy.deepcopy(self.state['countries']['US'])
+        before_out=copy.deepcopy(self.panel.cfg['outbounds']); before_rules=copy.deepcopy(self.panel.cfg['routing']['rules'])
+        with redirect_stdout(io.StringIO()) as out:
+            self.add(('US','SG'))
+        self.assertIn('Already managed; skipping: US',out.getvalue())
+        self.assertEqual(self.panel.items[0],before_inbound)
+        self.assertEqual(self.state['countries']['US'],before_state)
+        self.assertEqual(self.panel.cfg['outbounds'][:len(before_out)],before_out)
+        self.assertEqual(self.panel.cfg['routing']['rules'][:len(before_rules)],before_rules)
+        self.assertEqual([item['tag'] for item in self.panel.items],['node-app-in-US','node-app-in-SG'])
+        self.assertEqual(self.state['countries']['SG']['phase'],'complete')
+    def test_all_already_managed_is_noop_without_confirmation_or_certificate(self):
+        self.add(('US','SG'))
+        old_in=copy.deepcopy(self.panel.items);old_cfg=copy.deepcopy(self.panel.cfg);old_state=copy.deepcopy(self.state)
+        with patch.dict(ns, {'check_cert':lambda *_:self.fail('No certificate check needed')}), \
+             patch.object(builtins,'input',side_effect=AssertionError('No prompt expected')), \
+             redirect_stdout(io.StringIO()) as out:
+            ns['add_countries'](self.panel,self.root,self.state,self.path,['US','SG','US'],self.nodes)
+        self.assertIn('No new countries to add',out.getvalue())
+        self.assertEqual((self.panel.items,self.panel.cfg,self.state),(old_in,old_cfg,old_state))
+    def test_incomplete_managed_state_blocks_batch_without_changes(self):
+        self.state['countries']['US']={'phase':'inbound-created'}
+        before=copy.deepcopy((self.panel.items,self.panel.cfg,self.state))
+        with self.assertRaises(ns['PanelError']) as err: self.add(('US','SG'))
+        self.assertIn('managed state is incomplete',str(err.exception))
+        self.assertEqual((self.panel.items,self.panel.cfg,self.state),before)
+    def test_missing_managed_objects_block_batch_without_changes(self):
+        self.add(('US',));self.panel.items=[]
+        before=copy.deepcopy((self.panel.items,self.panel.cfg,self.state))
+        with self.assertRaises(ns['PanelError']) as err: self.add(('US','SG'))
+        self.assertIn('managed objects are missing or changed',str(err.exception))
+        self.assertEqual((self.panel.items,self.panel.cfg,self.state),before)
+    def test_mixed_unmanaged_collision_blocks_batch_without_changes(self):
+        self.add(('US',)); self.panel.cfg['outbounds'].append({'tag':'node-app-SG','protocol':'freedom'})
+        before=copy.deepcopy((self.panel.items,self.panel.cfg,self.state))
+        with self.assertRaises(ns['PanelError']) as err: self.add(('US','SG'))
+        self.assertIn('Conflicting unmanaged tag for SG',str(err.exception))
+        self.assertEqual((self.panel.items,self.panel.cfg,self.state),before)
+    def test_conflicting_existing_route_blocks_new_country_without_changes(self):
+        self.add(('US',));self.panel.cfg['routing']['rules'].append({'type':'field','inboundTag':['node-app-in-SG'],'outboundTag':'direct'})
+        before=copy.deepcopy((self.panel.items,self.panel.cfg,self.state))
+        with self.assertRaises(ns['PanelError']) as err: self.add(('US','SG'))
+        self.assertIn('Conflicting unmanaged tag for SG',str(err.exception))
+        self.assertEqual((self.panel.items,self.panel.cfg,self.state),before)
+    def test_menu_all_skips_old_and_creates_only_new(self):
+        self.add(('US',)); before=copy.deepcopy(self.panel.items[0])
+        (Path(self.root)/'xui-managed.json').write_text(json.dumps(self.state))
+        with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
+             patch.dict(ns, {'connect_panel':lambda *_:(self.panel,{'api':True,'certificate':True}),
+                             'fixed_nodes':lambda:self.nodes,'check_cert':lambda *_:('/cert','/key')}), \
+             patch.object(builtins,'input',side_effect=['1','ALL','YES','0']), \
+             redirect_stdout(io.StringIO()) as out:
+            ns['main']()
+        self.assertIn('Already managed; skipping: US',out.getvalue())
+        self.assertEqual(self.panel.items[0],before)
+        self.assertEqual([item['tag'] for item in self.panel.items],['node-app-in-US','node-app-in-SG'])
     def test_does_not_delete_inbound_with_clients(self):
         self.add(); self.panel.items[0]['settings']['clients']=[{'id':'test'}]
         with self.assertRaises(ns['PanelError']): ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
