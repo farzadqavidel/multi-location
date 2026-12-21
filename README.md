@@ -81,8 +81,9 @@ On the **same host**, with a compatible 3x-ui panel (API verified against 3.12.0
 3. Run `sudo node-app` → 8 (or `sudo node-app --xui-manage`), enter the panel
    base URL and paste the token when prompted; input is masked with asterisks. The token is not saved. The connection screen
    shows the API read-access result and whether the panel certificate/key passed the TLS
-   preflight. It does not test write access; an admin token is still required. Use option 4
-   to recheck.
+   preflight. It does not test write access; an admin token is still required. Subsequent menus
+   show the last API/TLS status inside the header. Use option 4 to recheck without repeating
+   the detailed output.
 4. Select numbered countries or country codes (comma-separated), or `99` / `ALL` for all. The manager previews the changes and
    asks for confirmation. It creates an empty VLESS/TCP/TLS inbound named with
    flag and country, a local SOCKS outbound and a matching inbound-tag route.

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — compact 3x-ui status
+
+- Show detailed connection results once and place the latest API/TLS status inside the 3x-ui menu border.
+- Rechecks update the compact status without repeating the initial details.
+
 ## Unreleased — masked token and panel lock diagnostics
 
 - Mask terminal API token entry with asterisks; preserve backspace and restore terminal settings.

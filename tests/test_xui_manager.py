@@ -156,7 +156,24 @@ class Tests(unittest.TestCase):
              patch.object(builtins,'input',side_effect=['https://panel.example/test','4','0']), \
              redirect_stdout(io.StringIO()) as out:
             ns['main']()
-        self.assertEqual(out.getvalue().count('Etesal-e HTTPS va API: MOVAFAGH'),2)
+        text=out.getvalue()
+        self.assertEqual(text.count('Etesal-e HTTPS va API: MOVAFAGH'),1)
+        self.assertEqual(text.count('CONNECTION CHECK'),1)
+        self.assertEqual(text.count('Status: API MOVAFAGH  |  TLS: TAEED SHOD'),2)
+        lines=text.splitlines()
+        for i, line in enumerate(lines):
+            if 'Status: API MOVAFAGH' in line:
+                self.assertTrue(lines[i-1].strip().startswith('║'))
+                self.assertTrue(lines[i+1].strip().startswith('╚'))
+                self.assertTrue(line.strip().startswith('║'))
+                self.assertTrue(line.strip().endswith('║'))
+    def test_silent_recheck_reports_failed_certificate_through_status(self):
+        def bad_cert(*_): raise ns['PanelError']('bad certificate')
+        with patch.dict(ns, {'check_cert':bad_cert}), redirect_stdout(io.StringIO()) as out:
+            status=ns['check_connection'](self.panel,verbose=False)
+            ns['header']('3X-UI MANAGER',status)
+        self.assertNotIn('CONNECTION CHECK',out.getvalue())
+        self.assertIn('Status: API MOVAFAGH  |  TLS: TAEED NASHOD',out.getvalue())
     def test_certificate_timeout_is_reported(self):
         cert=Path(self.root)/'cert.pem'; key=Path(self.root)/'key.pem'
         cert.touch(); key.touch()

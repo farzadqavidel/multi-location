@@ -1129,9 +1129,17 @@ def color(code, text):
         return '\033[' + code + 'm' + text + '\033[0m'
     return text
 
-def header(title):
+def header(title, status=None):
     print('\n' + color('1;35', ' ╔════════════════════════════════════════════════════════╗'))
     print(color('1;35', ' ║') + color('1;36', '  ' + title.ljust(54)) + color('1;35', '║'))
+    if status is not None:
+        api='MOVAFAGH' if status['api'] else 'NAMOVAFAGH'
+        cert='TAEED SHOD' if status['certificate'] else 'TAEED NASHOD'
+        plain='  Status: API ' + api + '  |  TLS: ' + cert
+        styled=('  ' + color('1;36', 'Status:') + ' API '
+                + color('1;32' if status['api'] else '1;31', api) + '  |  TLS: '
+                + color('1;32' if status['certificate'] else '1;33', cert))
+        print(color('1;35', ' ║') + styled + ' ' * max(0, 56-len(plain)) + color('1;35', '║'))
     print(color('1;35', ' ╚════════════════════════════════════════════════════════╝'))
 
 def choice(label, text, style='1;32'):
@@ -1267,25 +1275,28 @@ def check_cert(panel):
     return cert,key
 
 
-def check_connection(panel):
-    header('CONNECTION CHECK')
-    print('  ' + color('1;36', '[*]') + ' Dar hale barrasi-e HTTPS va API ...', flush=True)
+def check_connection(panel, verbose=True):
+    if verbose:
+        header('CONNECTION CHECK')
+        print('  ' + color('1;36', '[*]') + ' Dar hale barrasi-e HTTPS va API ...', flush=True)
     try:
         inbounds=panel.inbounds()
     except (PanelError, OSError, ValueError) as exc:
-        print('  ' + color('1;31', '[X]') + ' Etesal be API barqarar nashod.')
+        if verbose: print('  ' + color('1;31', '[X]') + ' Etesal be API barqarar nashod.')
         raise PanelError('Etesal namovafagh: ' + str(exc)) from exc
-    print('  ' + color('1;32', '[+]') + ' Etesal-e HTTPS va API: MOVAFAGH')
-    print('  ' + color('1;36', '[i]') + ' Panel: ' + panel.domain)
-    print('  ' + color('1;36', '[i]') + ' Inbound dar lahze-ye test: ' + str(len(inbounds)))
-    print('  ' + color('1;36', '[i]') + ' Dastresi-e neveshtan test nashode; admin token lazam ast.')
+    if verbose:
+        print('  ' + color('1;32', '[+]') + ' Etesal-e HTTPS va API: MOVAFAGH')
+        print('  ' + color('1;36', '[i]') + ' Panel: ' + panel.domain)
+        print('  ' + color('1;36', '[i]') + ' Inbound dar lahze-ye test: ' + str(len(inbounds)))
+        print('  ' + color('1;36', '[i]') + ' Dastresi-e neveshtan test nashode; admin token lazam ast.')
     try:
         check_cert(panel)
     except (PanelError, OSError, ValueError) as exc:
-        print('  ' + color('1;33', '[!]') + ' Ghovahi baraye inbound TLS taeed nashod: ' + str(exc))
-        print('  ' + color('1;33', '[!]') + ' Pish az sakht inbound, certificate panel ra barrasi konid.')
+        if verbose:
+            print('  ' + color('1;33', '[!]') + ' Ghovahi baraye inbound TLS taeed nashod: ' + str(exc))
+            print('  ' + color('1;33', '[!]') + ' Pish az sakht inbound, certificate panel ra barrasi konid.')
         return {'api':True, 'certificate':False}
-    print('  ' + color('1;32', '[+]') + ' Ghovahi va key-e panel baraye inbound TLS: TAEED SHOD')
+    if verbose: print('  ' + color('1;32', '[+]') + ' Ghovahi va key-e panel baraye inbound TLS: TAEED SHOD')
     return {'api':True, 'certificate':True}
 
 def broad(rule):
@@ -1550,10 +1561,7 @@ def main():
     panel=Panel(url,token); status=check_connection(panel)
     path=os.path.join(root,'xui-managed.json'); load_state(path,panel)
     while True:
-        header('3X-UI MANAGER')
-        api_label=color('1;32', 'MOVAFAGH') if status['api'] else color('1;31', 'NAMOVAFAGH')
-        cert_label=color('1;32', 'TAEED SHOD') if status['certificate'] else color('1;33', 'TAEED NASHOD')
-        print('  Akharin test-e API: ' + api_label + '  |  TLS: ' + cert_label)
+        header('3X-UI MANAGER', status)
         print(color('1;34', '  ──────────────────────────────────────────────────────'))
         choice('1', 'Ezafe kardan-e keshvarha be 3x-ui')
         choice('2', 'Hazf-e keshvarhaye sakhte-shode', '1;33')
@@ -1583,7 +1591,7 @@ def main():
                 show_panel_lock(root)
             elif action=='4':
                 status={'api':False, 'certificate':False}
-                status=check_connection(panel)
+                status=check_connection(panel, verbose=False)
             elif action=='3':
                 state=load_state(path,panel)
                 header('MANAGED COUNTRIES')
