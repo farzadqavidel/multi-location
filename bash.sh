@@ -1023,6 +1023,63 @@ exit_manager() {
     done
 }
 
+# ================= 3X-UI CONFIGURATION PLANNING =================
+# Pure builder only: it does not connect to or modify a panel. Ports and tags
+# MUST be checked against both the panel and the OS before applying this plan.
+xui_build_plan() {
+    local code=${1^^} name=$2 socks_port=$3 inbound_port=$4 cert=$5 key=$6 domain=$7
+    [[ "$code" =~ ^[A-Z]{2}$ ]] && [ -n "${EMOJIS[$code]:-}" ] || return 1
+    [[ "$socks_port" =~ ^[0-9]{1,5}$ && "$inbound_port" =~ ^[0-9]{1,5}$ ]] || return 1
+    (( 10#$socks_port >= 1 && 10#$socks_port <= 65535 && 10#$inbound_port >= 1 && 10#$inbound_port <= 65535 )) || return 1
+    [ "$socks_port" != "$inbound_port" ] && [ -n "$cert" ] && [ -n "$key" ] && [ -n "$domain" ] || return 1
+    jq -n --arg code "$code" --arg name "$name" --arg flag "${EMOJIS[$code]}" \
+      --argjson socks "$((10#$socks_port))" --argjson port "$((10#$inbound_port))" \
+      --arg cert "$cert" --arg key "$key" --arg domain "$domain" '
+      {code:$code,
+       inbound:{remark:($flag + " " + $name), enable:true, listen:"", port:$port,
+         protocol:"vless", tag:("node-app-in-" + $code),
+         settings:{clients:[], decryption:"none"},
+         streamSettings:{network:"tcp", security:"tls", tlsSettings:{serverName:$domain,
+           certificates:[{certificateFile:$cert,keyFile:$key}]}}, sniffing:{enabled:false}},
+       outbound:{tag:("node-app-" + $code),protocol:"socks",
+         settings:{servers:[{address:"127.0.0.1",port:$socks}]}},
+       rule:{type:"field",inboundTag:["node-app-in-" + $code],outboundTag:("node-app-" + $code)}}'
+}
+
+# Preview a merge only. Never overwrite another outbound, inbound tag or rule.
+# Reject unconditional earlier rules instead of silently creating unreachable routing.
+xui_plan_merge() {
+    local config=$1 plan=$2
+    jq -e --argjson p "$plan" '
+      if ((.outbounds | type) != "array") or ((.routing.rules | type) != "array") then
+        error("unsupported Xray template")
+      elif any(.outbounds[]; .tag == $p.outbound.tag) then error("outbound tag collision")
+      elif any(.routing.rules[]; ((.inboundTag // []) | index($p.inbound.tag)) != null) then error("inbound tag already used")
+      elif any(.routing.rules[]; ((.inboundTag // []) | length) == 0 and
+        ((.domain // []) | length) == 0 and ((.ip // []) | length) == 0 and
+        (.port // "") == "" and (.sourcePort // "") == "" and
+        ((.source // []) | length) == 0 and ((.user // []) | length) == 0 and
+        ((.protocol // []) | length) == 0 and (.attrs // "") == "" and
+        true) then error("an existing broad rule may shadow this rule")
+      else .outbounds += [$p.outbound] | .routing.rules += [$p.rule] end
+    ' <<< "$config"
+}
+
+# Median helpers for the future isolated speed optimiser. A decision is never
+# sufficient by itself to replace a pin: a successful live verification and
+# rollback mechanism are also required.
+optimizer_is_better() {
+    local current=$1 candidate=$2
+    jq -en --argjson a "$current" --argjson b "$candidate" '
+      def med: sort | .[length / 2 | floor];
+      def valid: type == "array" and length >= 3 and all(.[]; type == "number" and . > 0);
+      if ($a.latency | valid | not) or ($b.latency | valid | not) or
+         ($a.throughput | valid | not) or ($b.throughput | valid | not) then false
+      else ($a.latency | med) as $al | ($b.latency | med) as $bl |
+           ($a.throughput | med) as $at | ($b.throughput | med) as $bt |
+           ($bt >= $at * 1.20 and $bl <= $al * 1.10) end'
+}
+
 # ================= DIAGNOSTICS (doctor / verify) =================
 distinct_probes() {
     local port=$1 n=${2:-5} out="" i r

@@ -8,4 +8,6 @@ echo
 bash "$HERE/sim-e2e.sh" || rc=1
 echo
 bash "$HERE/install-test.sh" || rc=1
+echo
+bash "$HERE/xui-plan.sh" || rc=1
 exit "$rc"
