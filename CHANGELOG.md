@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — node lock manager
+
+- Add main menu option 10 to inspect the node lock and identify processes with the file open.
+- With explicit confirmation and Linux pidfd support, allow closing an eligible stopped node-app shell with no live children; never remove the lock file or stop Tor.
+
 ## Unreleased — queued node additions
 
 - Preview missing and existing main-country nodes; recheck under the operation lock to preserve existing nodes.

@@ -26,8 +26,8 @@ def until(pattern):
     assert b'\x1b[?1049h' not in data, 'alternate screen entered'
     return data
 try:
-    until(b'Enter choice [0-9]:')
-    os.write(fd,b'\n'); until(b'Enter choice [0-9]:')
+    until(b'Enter choice [0-10]:')
+    os.write(fd,b'\n'); until(b'Enter choice [0-10]:')
     os.write(fd,b'0\n'); _,status=os.waitpid(pid,0); assert os.waitstatus_to_exitcode(status)==0
     print('Native terminal and preserved scrollback test PASS')
 finally:

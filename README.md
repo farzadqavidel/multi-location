@@ -153,6 +153,17 @@ can prevent progress indefinitely. Cancel waiting with Ctrl+C, investigate the h
 and do not delete the lock file or kill a process blindly. Background and other
 non-interactive commands still fail fast on contention.
 
+### Node lock manager
+
+Use main menu option `10` to inspect the node-operation lock. The process list shows
+who has the file open, not necessarily who owns the kernel lock. Option `2` can request
+termination only for a positively identified, stopped `node-app` Bash process with no
+live children, after typing `CLOSE <PID>`. It never deletes the lock file or terminates
+Tor. It requires Linux pidfd support, rechecks process identity and state, and refuses
+unsafe or ambiguous cases. An interrupted operation may be incomplete, and another
+process may still hold the lock. Review state after recovery. This menu is separate from
+the 3x-ui manager's panel lock diagnostics.
+
 ### Terminal behavior
 
 The menu runs directly in the terminal and retains previous output for normal scrollback.

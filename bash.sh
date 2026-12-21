@@ -2102,6 +2102,141 @@ run_locked() (
     "$@"
 )
 
+# Inspect the node lock without unlinking it or interrupting active work.
+node_lock_manager() {
+    have python3 || { err "Python 3 is required for lock diagnostics."; return 1; }
+    NODE_APP_LOCK_PATH="${NODE_APP_LOCK_FILE:-/run/lock/node-app.lock}" python3 - <<'NODE_APP_LOCK_PY'
+import fcntl, os, signal, stat, sys, time
+
+def proc_info(pid):
+    try:
+        with open(f'/proc/{pid}/stat', encoding='ascii') as f: raw=f.read()
+        end=raw.rfind(')'); fields=raw[end+2:].split()
+        with open(f'/proc/{pid}/comm', encoding='utf-8', errors='replace') as f: name=f.read(100).strip()
+        with open(f'/proc/{pid}/cmdline', 'rb') as f: cmd=f.read(65536).split(b'\0')
+        uid=os.stat(f'/proc/{pid}').st_uid
+        return {'pid':pid, 'state':fields[0], 'ppid':int(fields[1]), 'start':int(fields[19]), 'name':name, 'cmd':cmd, 'uid':uid}
+    except (OSError, ValueError, IndexError): return None
+
+def snapshot():
+    out={}
+    for entry in os.listdir('/proc'):
+        if entry.isdecimal():
+            info=proc_info(int(entry))
+            if info: out[info['pid']]=info
+    return out
+
+def has_inode(pid,st):
+    try:
+        for fd in os.listdir(f'/proc/{pid}/fd'):
+            try:
+                s=os.stat(f'/proc/{pid}/fd/{fd}')
+                if (s.st_dev,s.st_ino)==(st.st_dev,st.st_ino): return True
+            except OSError: continue
+    except OSError: pass
+    return False
+
+def ancestors(items):
+    out=set(); pid=os.getpid()
+    while pid and pid not in out:
+        out.add(pid)
+        if pid not in items: break
+        pid=items[pid]['ppid']
+    return out
+
+def eligible(info, items, st):
+    if not info: return False
+    pid=info['pid']
+    if pid in ancestors(items) or info['uid'] != os.geteuid(): return False
+    if info['state'] not in ('T','t') or info['name'] != 'bash': return False
+    if not any(os.path.basename(arg) in (b'node-app',b'bash.sh') for arg in info['cmd']): return False
+    if not has_inode(pid,st): return False
+    if any(c['ppid']==pid and c['state'] not in ('Z','X','x') for c in items.values()): return False
+    return True
+
+def status(path):
+    try:
+        fd=os.open(path,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
+        st=os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode): raise OSError('Not a regular lock file')
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError: free=False
+        else:
+            free=True
+            fcntl.flock(fd,fcntl.LOCK_UN)
+        return free,st
+    finally:
+        if 'fd' in locals(): os.close(fd)
+
+def main():
+    path=os.environ['NODE_APP_LOCK_PATH']
+    while True:
+        try: free,st=status(path)
+        except OSError as exc:
+            print('\n  [!] Cannot inspect node lock:',exc); return
+        print('\n ╔════════════════════════════════════════════════════════╗')
+        print(' ║  NODE OPERATION LOCK                                   ║')
+        print(' ╚════════════════════════════════════════════════════════╝')
+        print('  Status: ' + ('FREE' if free else 'IN USE'))
+        if not free:
+            items=snapshot(); candidates=[]
+            print('  Processes with the lock file open (not necessarily the lock owner):')
+            for pid,info in sorted(items.items()):
+                if pid != os.getpid() and has_inode(pid,st):
+                    name=''.join(c if c.isalnum() or c in '-_.' else '?' for c in info['name'])
+                    can=eligible(info,items,st)
+                    if can: candidates.append(pid)
+                    print('  PID: {}  |  {}  |  state: {}{}'.format(pid,name,info['state'],'  |  stopped node-app candidate' if can else ''))
+            if not candidates: print('  No safely identifiable stopped node-app candidate found.')
+            print('  [!] Opening the file does not prove that a process owns the lock.')
+        print('  ──────────────────────────────────────────────────────')
+        print('  [1] » Refresh Status')
+        if not free: print('  [2] » Inspect and Close a Stopped node-app Session')
+        print('  [0] » Return to Main Menu')
+        choice=input('\n  Enter choice: ').strip()
+        if choice=='0': return
+        if choice=='1': continue
+        if choice!='2' or free:
+            print('  [!] Invalid choice.'); continue
+        raw=input('  Enter stopped node-app PID (0 = cancel): ').strip()
+        if raw=='0': continue
+        if not raw.isdecimal(): print('  [!] Invalid PID.'); continue
+        pid=int(raw); items=snapshot(); info=items.get(pid)
+        if not eligible(info,items,st):
+            print('  [!] Not an eligible stopped node-app session. Nothing was changed.'); continue
+        if not hasattr(os,'pidfd_open') or not hasattr(signal,'pidfd_send_signal'):
+            print('  [!] Safe PID handles are unavailable; no process was stopped.'); continue
+        print('  [!] This permanently terminates the stopped shell, not Tor.')
+        print('  [!] Any interrupted operation may be incomplete. Other holders may retain the lock.')
+        if input('  Type CLOSE {} to confirm: '.format(pid)).strip() != 'CLOSE {}'.format(pid):
+            print('  Cancelled.'); continue
+        try:
+            pfd=os.pidfd_open(pid,0)
+            try:
+                new_items=snapshot(); new_info=new_items.get(pid)
+                free_now,now=status(path)
+                if free_now or (now.st_dev,now.st_ino)!=(st.st_dev,st.st_ino) or not eligible(new_info,new_items,now) or new_info['start']!=info['start']:
+                    print('  [!] Lock or process state changed; nothing was stopped.'); continue
+                signal.pidfd_send_signal(pfd,signal.SIGKILL)
+            finally: os.close(pfd)
+            print('  [+] Termination requested; checking lock status...')
+            # Reaping a killed process and releasing its descriptors is asynchronous.
+            end=time.monotonic()+2
+            while time.monotonic()<end:
+                if status(path)[0]: break
+                time.sleep(0.1)
+        except OSError as exc: print('  [!] Could not safely stop the session:',exc)
+
+if __name__=='__main__':
+    try:
+        sys.stdin=open('/dev/tty',encoding='utf-8',errors='replace')
+        main()
+    except (OSError,EOFError,KeyboardInterrupt) as exc:
+        print('\n  [!] Lock manager:',exc)
+NODE_APP_LOCK_PY
+}
+
 update_system() {
     check_root
     apt-get update -qq && apt-get -y upgrade || { err "System update failed."; return 1; }
@@ -2177,11 +2312,12 @@ EOF
         echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}"
         echo -e "  ${YELLOW}[8]${NC} ${WHITE}»${NC} 3x-ui Manager"
         echo -e "  ${YELLOW}[9]${NC} ${WHITE}»${NC} Fixed Exit IP Manager"
+        echo -e "  ${CYAN}[10]${NC} ${WHITE}»${NC} Node Operation Lock Manager"
         echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}"
         echo -e "  ${RED}[0]${NC} ${WHITE}»${NC} Exit Program"
         echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}\n"
         local main_choice
-        read -r -p "Enter choice [0-9]: " main_choice || exit 0   # EOF (cron/pipe) -> kharej shav
+        read -r -p "Enter choice [0-10]: " main_choice || exit 0   # EOF (cron/pipe) -> kharej shav
         case "$main_choice" in
             1) run_locked install_engine || warn "Installation failed or another operation is running."; sleep 2 ;;
             2) run_locked update_system; sleep 2 ;;
@@ -2192,6 +2328,7 @@ EOF
             7) edit_delete_nodes ;;
             8) xui_manage ;;
             9) exit_manager ;;
+            10) node_lock_manager ;;
             0) exit 0 ;;
             *) ;;
         esac
