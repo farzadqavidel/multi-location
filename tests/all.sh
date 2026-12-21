@@ -40,4 +40,6 @@ echo
 bash "$HERE/speed-pin-rollback.sh" || rc=1
 echo
 bash "$HERE/speed-pin-order.sh" || rc=1
+echo
+bash "$HERE/repin-selection.sh" || rc=1
 exit "$rc"

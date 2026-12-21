@@ -1069,15 +1069,118 @@ exit_settings() {
     done
 }
 
-repin_all_nodes() {
-    local idx code name port failures=0
-    for idx in "${ORDER[@]}"; do
+# Snapshot the selected node so a changed configuration is never silently
+# overwritten after confirmation and before the operation lock is acquired.
+repin_snapshot() {
+    local code=$1 port=$2 conf state confhash statehash
+    conf=$(node_conf "$code" "$port"); state=$(node_state "$code" "$port")
+    [ -f "$conf" ] || return 1
+    confhash=$(sha256sum "$conf") || return 1
+    if [ -f "$state" ]; then statehash=$(sha256sum "$state") || return 1
+    else statehash='(no state)'; fi
+    printf '%s\n%s\n' "$confhash" "$statehash"
+}
+
+# Revalidate every selected node under the existing operation lock before any
+# mutation. Unselected nodes are never passed to pin_node.
+repin_selected_nodes() {
+    local -n _repin_selected=$1 _repin_snapshots=$2
+    local idx code name port now failures=0
+    for idx in "${_repin_selected[@]}"; do
         IFS=':' read -r code name port <<< "${NODES[$idx]}"
-        [ -f "$(node_conf "$code" "$port")" ] || continue
-        echo ""
-        pin_node "$code" "$name" "$port" || { warn "$code: pin failed"; failures=$((failures + 1)); }
+        now=$(repin_snapshot "$code" "$port") || { err "$code: node is missing; nothing was changed."; return 1; }
+        if [ "$now" != "${_repin_snapshots[$idx]}" ]; then
+            err "$code: configuration or pin changed since confirmation; nothing was changed."
+            return 1
+        fi
+    done
+    for idx in "${_repin_selected[@]}"; do
+        IFS=':' read -r code name port <<< "${NODES[$idx]}"
+        log "Re-pinning selected node: $code - $name"
+        pin_node "$code" "$name" "$port" || { warn "$code: pin failed; check the rollback result."; failures=$((failures + 1)); }
     done
     [ "$failures" -eq 0 ]
+}
+
+repin_selected_menu() {
+    local idx code name port raw part value key found all=0 is_exclude confirm snap ip
+    local -a active=() selected=() skipped=() parts=()
+    local -A included=() excluded=() repin_expected=()
+    for idx in "${ORDER[@]}"; do
+        IFS=':' read -r code name port <<< "${NODES[$idx]}"
+        [ -f "$(node_conf "$code" "$port")" ] && active+=("$idx")
+    done
+    if [ "${#active[@]}" -eq 0 ]; then warn "No installed nodes to re-pin."; return 0; fi
+    echo -e "\n${CYAN}» Select Nodes to Re-pin${NC}"
+    echo "  Enter IDs or country codes: 02,FR,CA"
+    echo "  Or all except selected countries: ALL,!FR,!US"
+    echo "  Enter 0 to go back. Unselected nodes are not re-pinned."
+    read -r -p "Select nodes: " raw || return 0
+    raw=${raw//[[:space:]]/}
+    raw=${raw^^}
+    [ -n "$raw" ] && [ "$raw" != 0 ] || return 0
+    IFS=',' read -ra parts <<< "$raw"
+    for part in "${parts[@]}"; do
+        [ -n "$part" ] || { err "Empty selection; nothing was changed."; return 1; }
+        if [ "$part" = ALL ]; then all=1; continue; fi
+        is_exclude=0
+        if [[ "$part" == '!'* ]]; then is_exclude=1; part=${part#!}; fi
+        key=''
+        if [[ "$part" =~ ^[0-9]{1,2}$ ]]; then
+            value=$(printf '%02d' "$((10#$part))") || return 1
+            for idx in "${active[@]}"; do [ "$idx" != "$value" ] || key=$idx; done
+        elif [[ "$part" =~ ^[A-Z]{2}$ ]]; then
+            for idx in "${active[@]}"; do
+                IFS=':' read -r code name port <<< "${NODES[$idx]}"
+                [ "$code" != "$part" ] || key=$idx
+            done
+        fi
+        if [ -z "$key" ]; then err "Unknown or uninstalled node: ${part:-?}; nothing was changed."; return 1; fi
+        if [ "$is_exclude" -eq 1 ]; then excluded[$key]=1; else included[$key]=1; fi
+    done
+    if [ "$all" -eq 1 ] && [ "${#included[@]}" -gt 0 ]; then
+        err "Use ALL only with exclusions, for example ALL,!FR. Nothing was changed."; return 1
+    fi
+    if [ "$all" -eq 0 ] && [ "${#excluded[@]}" -gt 0 ]; then
+        err "Exclusions require ALL, for example ALL,!FR. Nothing was changed."; return 1
+    fi
+    for idx in "${active[@]}"; do
+        found=0
+        if [ "$all" -eq 1 ]; then [ -n "${excluded[$idx]:-}" ] || found=1
+        else [ -z "${included[$idx]:-}" ] || found=1; fi
+        if [ "$found" -eq 1 ]; then
+            IFS=':' read -r code name port <<< "${NODES[$idx]}"
+            snap=$(repin_snapshot "$code" "$port") || { err "$code: cannot read node; nothing was changed."; return 1; }
+            # shellcheck disable=SC2034  # read via nameref under the operation lock
+            repin_expected[$idx]=$snap
+            selected+=("$idx")
+        else skipped+=("$idx"); fi
+    done
+    if [ "${#selected[@]}" -eq 0 ]; then warn "No nodes selected; nothing was changed."; return 0; fi
+    echo -e "\n${YELLOW}» Confirm Re-pin Selection${NC}"
+    echo "  RE-PIN (IP may change; node may briefly disconnect):"
+    for idx in "${selected[@]}"; do
+        IFS=':' read -r code name port <<< "${NODES[$idx]}"
+        ip=$(state_get "$code" "$port" exit_ip 2>/dev/null) || ip=''
+        printf '    [%s] %-3s %-18s current IP: %s\n' "$idx" "$code" "$name" "${ip:-(not pinned)}"
+    done
+    echo "  KEEP (not re-pinned by this action):"
+    if [ "${#skipped[@]}" -eq 0 ]; then echo "    None"; fi
+    for idx in "${skipped[@]}"; do
+        IFS=':' read -r code name port <<< "${NODES[$idx]}"
+        ip=$(state_get "$code" "$port" exit_ip 2>/dev/null) || ip=''
+        printf '    [%s] %-3s %-18s current IP: %s\n' "$idx" "$code" "$name" "${ip:-(not pinned)}"
+    done
+    warn "Selected nodes may get a different IP, even if the previous exit was faster."
+    warn "Scheduled optimizer or auto-heal settings are unchanged and may later change other IPs."
+    read -r -p "Type YES to re-pin only the selected nodes: " confirm || return 0
+    if [ "$confirm" != YES ]; then log "Cancelled; no nodes were changed."; return 0; fi
+    if run_locked repin_selected_nodes selected repin_expected; then
+        ok "Selected nodes processed. Skipped nodes were not changed by this action."
+    else
+        warn "Re-pin did not complete for all selected nodes; review the output."
+        return 1
+    fi
 }
 
 exit_manager() {
@@ -1089,7 +1192,7 @@ exit_manager() {
         echo -e "${BLUE}=============================================${NC}"
         show_pins
         echo -e "  ${GREEN}[1]${NC} ${WHITE}»${NC} Re-pin One Node (same country)"
-        echo -e "  ${GREEN}[2]${NC} ${WHITE}»${NC} Re-pin All Nodes"
+        echo -e "  ${GREEN}[2]${NC} ${WHITE}»${NC} Re-pin Selected Nodes (or All Except...)"
         echo -e "  ${GREEN}[3]${NC} ${WHITE}»${NC} View Country Relay Pool"
         echo -e "  ${GREEN}[4]${NC} ${WHITE}»${NC} Change Settings (fixed / pool, risk, samples)"
         echo -e "  ${RED}[5]${NC} ${WHITE}»${NC} Return One Node to Rotating Mode (unpin)"
@@ -1108,7 +1211,7 @@ exit_manager() {
                     sleep 2
                 fi ;;
             2)
-                run_locked repin_all_nodes
+                repin_selected_menu
                 read -r -p "Press Enter..."
                 ;;
             3) show_country_pool ;;

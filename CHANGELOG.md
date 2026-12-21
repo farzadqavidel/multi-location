@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — selective re-pin
+
+- Select installed nodes by country code or ID, or use ALL with exclusions.
+- Show selected and skipped IPs and require confirmation; revalidate selected state under the node lock.
+- Scheduled optimizer and auto-heal settings are unchanged and can still change IPs later.
+
 ## Unreleased — speed-tested pin selection
 
 - Benchmark up to three eligible sampled exits using isolated Tor processes, three 1 MiB downloads and IP verification before and after testing.

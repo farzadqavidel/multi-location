@@ -175,9 +175,20 @@ Avoid suspending an active operation with Ctrl-Z, as it can continue holding its
 
 ```
 [1] Re-pin one node          [4] Change settings (fixed / pool, risk, samples)
-[2] Re-pin all nodes         [5] Return a node to rotating mode (unpin)
+[2] Re-pin selected / all except...  [5] Return a node to rotating mode (unpin)
 [3] Show a country's relay pool
 ```
+
+### Choose which nodes to re-pin
+
+In Fixed Exit IP Manager choose option 2. Enter country codes or node IDs, such as
+`US,CA` or `03,08`, or use `ALL,!FR,!US` to re-pin every installed node except France
+and the US. The confirmation screen lists both selected and skipped nodes with their
+current recorded IPs. Type `YES` to proceed or anything else to cancel. Selected nodes
+may briefly disconnect and their IPs may change even if the prior exit was faster.
+The action does not re-pin skipped nodes; it does not disable a separately enabled
+optimizer or auto-heal, which can later change IPs. Selection is revalidated under the
+operation lock, and a changed selected configuration aborts the action.
 
 When you add a node the engine prints what it measured and what it pinned:
 
