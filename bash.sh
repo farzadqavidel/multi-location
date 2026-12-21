@@ -1118,7 +1118,7 @@ xui_manage() {
         nodes=$(jq -c --arg code "$code" --arg name "$name" --arg flag "${EMOJIS[$code]}" --argjson port "$port" '. + [{code:$code,name:$name,flag:$flag,port:$port}]' <<< "$nodes") || return 1
     done
     NODE_APP_BASE="$BASE_DIR" NODE_APP_STATE="$STATE_DIR" NODE_APP_NODES="$nodes" PYTHONIOENCODING=utf-8 python3 - <<'NODE_APP_XUI_PY'
-import copy, fcntl, getpass, json, os, re, socket, ssl, subprocess, sys, tempfile, time
+import copy, fcntl, json, os, re, socket, ssl, subprocess, sys, tempfile, termios, time, tty
 from contextlib import contextmanager
 import urllib.error, urllib.parse, urllib.request
 
@@ -1141,6 +1141,42 @@ def clean_input(raw):
     if '\ufffd' in raw or any(0xDC80 <= ord(ch) <= 0xDCFF for ch in raw):
         raise PanelError('Voroodi-e terminal UTF-8 nist; keyboard ra English konid va dobare vared konid.')
     return raw.strip()
+
+
+def read_secret(prompt):
+    # API tokens are ASCII. Read from the terminal without echo and show one
+    # asterisk per byte. Never fall back to visibly echoing a secret.
+    if not sys.stdin.isatty(): raise PanelError('Terminal baraye vorood-e amn-e token lazem ast.')
+    fd=sys.stdin.fileno()
+    try:
+        original=termios.tcgetattr(fd)
+    except (termios.error, OSError) as exc:
+        raise PanelError('Terminal-e amn baraye vorood-e token dar dastres nist.') from exc
+    chars=bytearray(); bad=False
+    try:
+        tty.setcbreak(fd)
+        print(prompt,end='',flush=True)
+        while True:
+            c=os.read(fd,1)
+            if not c or c==b'\x04': raise EOFError('Vorood-e token laghv shod.')
+            if c in (b'\n',b'\r'): break
+            if c in (b'\x7f',b'\b'):
+                if chars:
+                    chars.pop()
+                    print('\b \b',end='',flush=True)
+                continue
+            if c==b'\x03': raise KeyboardInterrupt
+            if 32 <= c[0] <= 126:
+                chars.extend(c)
+                print('*',end='',flush=True)
+            else:
+                bad=True
+    finally:
+        termios.tcsetattr(fd,termios.TCSADRAIN,original)
+        print('',flush=True)
+    if bad:
+        raise PanelError('Token faghat bayad karakakter-e English dashte bashad; dobare vared konid.')
+    return chars.decode('ascii')
 
 def obj(value):
     return json.loads(value) if isinstance(value, str) else value
@@ -1436,6 +1472,58 @@ def del_countries(panel, root, state, path, codes):
         panel.delete(rec['id']); del state['countries'][c]; atomic(path,state); config=new
         print('  ' + color('1;32', '[+]') + ' ' + c + ' hazf shod.')
 
+
+def panel_lock_owners(path):
+    # /proc/locks identifies actual kernel lock owners; fuser alone also lists
+    # processes that merely have a file open. Never send a signal or remove it.
+    try:
+        st=os.stat(path)
+        with open('/proc/locks', encoding='ascii') as entries:
+            records=list(entries)
+    except OSError:
+        return []
+    result=[]
+    for line in records:
+        fields=line.split()
+        if len(fields)<6 or fields[1]!='FLOCK': continue
+        try:
+            major,minor,inode=fields[5].split(':')
+            if (int(major,16),int(minor,16),int(inode)) != (os.major(st.st_dev),os.minor(st.st_dev),st.st_ino): continue
+            pid=int(fields[4])
+            if pid <= 0: continue
+            try:
+                with open('/proc/'+str(pid)+'/comm',encoding='utf-8',errors='replace') as proc:
+                    name=proc.read(100).strip()
+                name=re.sub(r'[^A-Za-z0-9_.-]', '?', name)
+            except OSError: name='unknown'
+            if (pid,name) not in result: result.append((pid,name))
+        except (ValueError, IndexError): continue
+    return result
+
+def panel_lock_summary(root):
+    path=os.path.join(root,'xui.lock')
+    with open(path,'a') as lock:
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            owners=panel_lock_owners(path)
+            return False, owners
+        fcntl.flock(lock,fcntl.LOCK_UN)
+        return True, []
+
+def show_panel_lock(root):
+    header('3X-UI LOCK STATUS')
+    free,owners=panel_lock_summary(root)
+    if free:
+        print('  ' + color('1;32','[+]') + ' Ghofl azad ast; mitavanid amaliat ra shoroo konid.')
+    else:
+        print('  ' + color('1;33','[!]') + ' Ghofl dar ekhtiar-e pardazesh-e digar ast.')
+        if owners:
+            for pid,name in owners: print('  ' + color('1;36','[i]') + ' PID: ' + str(pid) + '  |  process: ' + name)
+        else: print('  [i] PID az /proc/locks ghabel-e tashkhis nabood.')
+        print('  Session-e ghabli ra bebandid; file-e ghofl ra pak nakonid.')
+        print('  Agar motmaen nistid, PID ra be poshtibani neshan dahid.')
+
 @contextmanager
 def panel_mutation_lock(root):
     # Keep menus usable; serialize only operations that modify panel state.
@@ -1443,7 +1531,9 @@ def panel_mutation_lock(root):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise PanelError('Yek 3x-ui Manager-e digar dar hale kar ast; hich taghiri dade nashod. Session-e ghabli ra bebandid, ya baraye barrasi bezanid: fuser -v ' + os.path.join(root, 'xui.lock')) from exc
+            owners=panel_lock_owners(os.path.join(root,'xui.lock'))
+            info=', '.join('PID '+str(pid)+' ('+name+')' for pid,name in owners) if owners else 'PID namaloom'
+            raise PanelError('Ghofl-e 3x-ui dar estefade ast: ' + info + '. Hich taghiri dade nashod. Baraye barrasi gozine 5 ra bezanid.') from exc
         try:
             yield
         finally:
@@ -1455,7 +1545,7 @@ def main():
     print('  Panel bayad rooye hamin server va HTTPS motabar dashte bashad.')
     print('  API token zakhire nemishavad. Token ra baraye kasi ersal nakonid.\n')
     url=clean_input(input('  Panel URL (https://domain:port/base-path): '))
-    token=clean_input(getpass.getpass('  Admin API token: '))
+    token=clean_input(read_secret('  Admin API token: '))
     if not token: raise PanelError('Token khali ast.')
     panel=Panel(url,token); status=check_connection(panel)
     path=os.path.join(root,'xui-managed.json'); load_state(path,panel)
@@ -1469,10 +1559,11 @@ def main():
         choice('2', 'Hazf-e keshvarhaye sakhte-shode', '1;33')
         choice('3', 'Namayesh-e keshvarhaye modiriyat-shode', '1;36')
         choice('4', 'Barrasi-e dobare etesal va certificate', '1;35')
+        choice('5', 'Vaziyat-e ghofl va PID-e pardazesh', '1;33')
         print(color('1;34', '  ──────────────────────────────────────────────────────'))
         choice('0', 'Bazgasht be menu-ye asli', '1;31')
         try:
-            action=clean_input(input('\n  Entekhab [0-4]: '))
+            action=clean_input(input('\n  Entekhab [0-5]: '))
             if action=='0': return
             if action=='1':
                 nodes=fixed_nodes(); codes=get_choices('Ezafe',nodes)
@@ -1488,6 +1579,8 @@ def main():
                         if any(c not in state['countries'] for c in codes):
                             raise PanelError('Managed countries changed; review the list and retry.')
                         del_countries(panel,root,state,path,codes)
+            elif action=='5':
+                show_panel_lock(root)
             elif action=='4':
                 status={'api':False, 'certificate':False}
                 status=check_connection(panel)
@@ -1498,7 +1591,7 @@ def main():
                 for code, rec in sorted(state['countries'].items()):
                     print('  ' + color('1;36', code) + '  |  inbound port: ' + str(rec.get('port','?')) + '  |  ' + str(rec.get('phase','?')))
             else:
-                raise PanelError('Gozine naamotabar ast; 0 ta 4 ra vared konid.')
+                raise PanelError('Gozine naamotabar ast; 0 ta 5 ra vared konid.')
         except (PanelError, OSError, ValueError, KeyError) as exc:
             print('\n  ' + color('1;31', '[!]') + ' ' + str(exc),file=sys.stderr)
 

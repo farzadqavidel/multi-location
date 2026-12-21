@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — masked token and panel lock diagnostics
+
+- Mask terminal API token entry with asterisks; preserve backspace and restore terminal settings.
+- Show the actual panel lock-holder PID where Linux reports it, without killing processes or bypassing locks.
+
 ## Unreleased — 3x-ui connection status
 
 - Show an explicit, styled HTTPS/API connection result and inbound TLS certificate readiness.

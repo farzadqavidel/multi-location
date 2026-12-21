@@ -77,7 +77,7 @@ class Tests(unittest.TestCase):
             fcntl.flock(held,fcntl.LOCK_EX | fcntl.LOCK_NB)
             with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
                  patch.dict(ns, {'Panel':lambda *_:self.panel,'check_cert':lambda *_:('/cert','/key')}), \
-                 patch.object(ns['getpass'],'getpass',return_value='token'), \
+                 patch.dict(ns, {'read_secret':lambda *_:'token'}), \
                  patch.object(builtins,'input',side_effect=['https://panel.example/test','3','0']), \
                  redirect_stdout(io.StringIO()) as out:
                 ns['main']()
@@ -87,11 +87,11 @@ class Tests(unittest.TestCase):
             fcntl.flock(held,fcntl.LOCK_EX | fcntl.LOCK_NB)
             with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
                  patch.dict(ns, {'Panel':lambda *_:self.panel,'fixed_nodes':lambda:self.nodes,'check_cert':lambda *_:('/cert','/key')}), \
-                 patch.object(ns['getpass'],'getpass',return_value='token'), \
+                 patch.dict(ns, {'read_secret':lambda *_:'token'}), \
                  patch.object(builtins,'input',side_effect=['https://panel.example/test','1','US','0']), \
                  redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
                 ns['main']()
-            self.assertIn('3x-ui Manager-e digar',err.getvalue())
+            self.assertIn('Ghofl-e 3x-ui dar estefade ast',err.getvalue())
             self.assertGreaterEqual(out.getvalue().count('[1]  »  Ezafe kardan-e keshvarha'),2)
             self.assertEqual(self.panel.items,[])
     def test_country_choices_numbers_codes_all_and_cancel(self):
@@ -106,7 +106,7 @@ class Tests(unittest.TestCase):
     def test_invalid_terminal_bytes_reported_without_any_change(self):
         with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
              patch.dict(ns, {'Panel':lambda *_:self.panel,'fixed_nodes':lambda:self.nodes,'check_cert':lambda *_:('/cert','/key')}), \
-             patch.object(ns['getpass'],'getpass',return_value='token'), \
+             patch.dict(ns, {'read_secret':lambda *_:'token'}), \
              patch.object(builtins,'input',side_effect=['https://panel.example/test','1','\ufffd','0']), \
              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
             ns['main']()
@@ -152,7 +152,7 @@ class Tests(unittest.TestCase):
     def test_api_recheck_reports_latest_status(self):
         with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
              patch.dict(ns, {'Panel':lambda *_:self.panel,'check_cert':lambda *_:('/cert','/key')}), \
-             patch.object(ns['getpass'],'getpass',return_value='token'), \
+             patch.dict(ns, {'read_secret':lambda *_:'token'}), \
              patch.object(builtins,'input',side_effect=['https://panel.example/test','4','0']), \
              redirect_stdout(io.StringIO()) as out:
             ns['main']()
@@ -176,6 +176,17 @@ class Tests(unittest.TestCase):
             panel.opener=Opener(status)
             with self.assertRaises(ns['PanelError']) as err: panel.call('inbounds/list')
             self.assertIn(expected,str(err.exception))
+    def test_panel_lock_reports_actual_owner(self):
+        lockfile=os.path.join(self.root,'xui.lock')
+        with open(lockfile,'a') as held:
+            fcntl.flock(held,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            free,owners=ns['panel_lock_summary'](self.root)
+            self.assertFalse(free)
+            self.assertIn(os.getpid(),[pid for pid,_ in owners])
+            with redirect_stdout(io.StringIO()) as out: ns['show_panel_lock'](self.root)
+            self.assertIn(str(os.getpid()),out.getvalue())
+        free,owners=ns['panel_lock_summary'](self.root)
+        self.assertTrue(free); self.assertEqual(owners,[])
     def test_reject_http(self):
         with self.assertRaises(ns['PanelError']): ns['Panel']('http://example.com', 'secret')
     def test_saves_private_state(self):

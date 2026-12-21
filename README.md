@@ -79,7 +79,7 @@ On the **same host**, with a compatible 3x-ui panel (API verified against 3.12.0
 2. In 3x-ui create an **admin API token** under Panel Settings → Security → API
    Tokens. Do not post the token or put it in shell history.
 3. Run `sudo node-app` → 8 (or `sudo node-app --xui-manage`), enter the panel
-   base URL and paste the token when prompted. The token is not saved. The connection screen
+   base URL and paste the token when prompted; input is masked with asterisks. The token is not saved. The connection screen
    shows the API read-access result and whether the panel certificate/key passed the TLS
    preflight. It does not test write access; an admin token is still required. Use option 4
    to recheck.
@@ -93,7 +93,9 @@ On the **same host**, with a compatible 3x-ui panel (API verified against 3.12.0
 
 The 3x-ui menu can be opened in multiple sessions, while add/delete operations
 use a separate lock to prevent simultaneous panel changes. If another operation
-held the lock, the action reports that it is busy and returns to the menu.
+held the lock, the action reports that it is busy and returns to the menu. Option 5 shows
+the lock status and, when available, the actual holder PID from `/proc/locks`. Close the
+previous manager session to release it; never delete the lock file to bypass an active lock.
 
 The panel API may restart/reload Xray. A private local snapshot of the Xray
 settings and inbounds is saved before changes under
