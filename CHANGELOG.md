@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — route-based inbound deletion
+
+- Identify linked inbounds through managed outbound routes and preview IDs, tags, ports and client counts before explicit confirmation.
+- Call only the inbound deletion API, not Delete All Clients; clients are detached on tested 3x-ui 3.12.0. Skip ambiguous or shared routes.
+
 ## Unreleased — TLS settings for new panel inbounds
 
 - Set panel hostname as SNI, TLS 1.2–1.3, Chrome fingerprint and h2/http/1.1 ALPN, with panel certificate/key file paths.

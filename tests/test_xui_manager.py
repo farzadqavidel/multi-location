@@ -52,7 +52,7 @@ class Tests(unittest.TestCase):
         self.assertEqual([o['tag'] for o in self.panel.cfg['outbounds']],['direct','blocked','node-app-US','node-app-SG'])
         self.assertEqual(self.panel.cfg['routing']['rules'][0]['outboundTag'],'blocked')
         self.assertEqual(self.state['countries']['US']['phase'],'complete')
-        with patch.object(builtins,'input',return_value='DELETE'):
+        with patch.object(builtins,'input',return_value='DELETE INBOUNDS'):
             ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
         self.assertEqual([x['tag'] for x in self.panel.items],['node-app-in-SG'])
         self.assertEqual([o['tag'] for o in self.panel.cfg['outbounds']],['direct','blocked','node-app-SG'])
@@ -116,43 +116,70 @@ class Tests(unittest.TestCase):
         self.assertIn('Already managed; skipping: US',out.getvalue())
         self.assertEqual(self.panel.items[0],before)
         self.assertEqual([item['tag'] for item in self.panel.items],['node-app-in-US','node-app-in-SG'])
-    def test_does_not_delete_inbound_with_clients(self):
-        self.add(); self.panel.items[0]['settings']['clients']=[{'id':'test'}]
-        with redirect_stdout(io.StringIO()) as out:
+    def test_deletes_only_routed_inbound_not_shared_client_records(self):
+        self.add(('US','SG'))
+        self.panel.items[0]['settings']['clients']=[{'id':'same-client'}]
+        self.panel.items[1]['settings']['clients']=[{'id':'same-client'}]
+        with patch.object(builtins,'input',return_value='DELETE INBOUNDS'),redirect_stdout(io.StringIO()) as out:
             ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
-        self.assertIn('contains clients',out.getvalue())
-        self.assertEqual(len(self.panel.items),1)
-    def test_delete_skips_missing_and_deletes_valid_after_confirmation(self):
-        self.add(('US','SG')); missing=self.state['countries']['US']['id']
-        self.panel.items=[i for i in self.panel.items if i['id']!=missing]
-        old_us=copy.deepcopy(self.state['countries']['US'])
-        with patch.object(builtins,'input',return_value='DELETE'), redirect_stdout(io.StringIO()) as out:
-            ns['del_countries'](self.panel,self.root,self.state,self.path,['US','SG'])
-        self.assertIn('US: recorded inbound ID',out.getvalue())
-        self.assertIn('Delete inbound, outbound and routing: SG',out.getvalue())
-        self.assertEqual(self.state['countries']['US'],old_us)
-        self.assertNotIn('SG',self.state['countries'])
-        self.assertIn('node-app-US',[x['tag'] for x in self.panel.cfg['outbounds']])
-    def test_delete_reassigned_id_is_never_deleted(self):
-        self.add(('US','SG')); rec=self.state['countries']['US'];self.panel.items[0]['tag']='unrelated'
+        self.assertIn('clients: 1',out.getvalue())
+        self.assertIn('No Delete All Clients API',out.getvalue())
+        self.assertEqual(self.panel.items[0]['settings']['clients'],[{'id':'same-client'}])
+        self.assertEqual(self.panel.items[0]['tag'],'node-app-in-SG')
+    def test_route_identifies_inbound_after_id_changed(self):
+        self.add(('US',)); self.panel.items[0]['id']=999
+        with patch.object(builtins,'input',return_value='DELETE INBOUNDS'), redirect_stdout(io.StringIO()) as out:
+            ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
+        self.assertIn('inbound ID: 999',out.getvalue())
+        self.assertEqual(self.panel.items,[]);self.assertNotIn('US',self.state['countries'])
+    def test_reassigned_id_does_not_delete_unrelated_inbound(self):
+        self.add(('US',)); self.panel.items[0]['tag']='unrelated'
         before=copy.deepcopy(self.panel.items[0])
-        with patch.object(builtins,'input',return_value='DELETE'), redirect_stdout(io.StringIO()) as out:
-            ns['del_countries'](self.panel,self.root,self.state,self.path,['US','SG'])
-        self.assertIn('different tag',out.getvalue())
-        self.assertEqual(self.panel.items[0],before); self.assertIn('US',self.state['countries'])
-    def test_delete_missing_id_with_matching_tag_reports_alternate_not_deletes_it(self):
-        self.add(('US',));self.panel.items[0]['id']=999
-        before=copy.deepcopy((self.panel.items,self.panel.cfg,self.state))
-        with patch.object(builtins,'input',side_effect=AssertionError('No confirmation')), redirect_stdout(io.StringIO()) as out:
+        with patch.object(builtins,'input',return_value='DELETE INBOUNDS'),redirect_stdout(io.StringIO()) as out:
             ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
-        self.assertIn('different ID(s): 999',out.getvalue())
-        self.assertEqual((self.panel.items,self.panel.cfg,self.state),before)
-    def test_delete_mixed_cancel_does_not_change_anything(self):
-        self.add(('US','SG')); self.panel.items.pop(0)
+        self.assertIn('No linked inbound found',out.getvalue())
+        self.assertEqual(self.panel.items,[before])
+    def test_cancel_leaves_clients_and_settings_unchanged(self):
+        self.add(('US','SG'));self.panel.items[0]['settings']['clients']=[{'id':'existing'}]
         before=copy.deepcopy((self.panel.items,self.panel.cfg,self.state))
-        with patch.object(builtins,'input',return_value='NO'), redirect_stdout(io.StringIO()):
+        with patch.object(builtins,'input',return_value='NO'),redirect_stdout(io.StringIO()):
             ns['del_countries'](self.panel,self.root,self.state,self.path,['US','SG'])
         self.assertEqual((self.panel.items,self.panel.cfg,self.state),before)
+    def test_multiple_linked_inbounds_are_listed_and_removed_after_confirmation(self):
+        self.add(('US','SG'))
+        self.panel.cfg['routing']['rules'].append({'type':'field','inboundTag':['node-app-in-SG'],'outboundTag':'node-app-US'})
+        # SG route shares this inbound; refuse rather than silently affect SG.
+        with patch.object(builtins,'input',side_effect=AssertionError('Unexpected confirmation')),redirect_stdout(io.StringIO()) as out:
+            ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
+        self.assertIn('used by another route',out.getvalue())
+        self.assertEqual(len(self.panel.items),2)
+    def test_missing_inbound_removes_only_recorded_route_and_outbound_after_confirmation(self):
+        self.add(('US','SG'));missing=self.state['countries']['US']['id']
+        self.panel.items=[item for item in self.panel.items if item['id']!=missing]
+        with patch.object(builtins,'input',return_value='DELETE INBOUNDS'),redirect_stdout(io.StringIO()) as out:
+            ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
+        self.assertIn('No linked inbound found',out.getvalue());self.assertNotIn('US',self.state['countries'])
+        self.assertEqual(self.panel.items[0]['tag'],'node-app-in-SG')
+    def test_conflicting_broad_route_is_never_deleted(self):
+        self.add(('US',));self.panel.cfg['routing']['rules'].append({'type':'field','network':'tcp','outboundTag':'node-app-US'})
+        before=copy.deepcopy((self.panel.items,self.panel.cfg,self.state))
+        with patch.object(builtins,'input',side_effect=AssertionError('No prompt expected')),redirect_stdout(io.StringIO()) as out:
+            ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
+        self.assertIn('route is broad',out.getvalue());self.assertEqual((self.panel.items,self.panel.cfg,self.state),before)
+    def test_shared_route_prevents_accidental_inbound_deletion(self):
+        self.add(('US',));self.panel.cfg['routing']['rules'].append({'type':'field','inboundTag':['node-app-in-US'],'outboundTag':'direct'})
+        before=copy.deepcopy((self.panel.items,self.panel.cfg,self.state))
+        with patch.object(builtins,'input',side_effect=AssertionError('No prompt expected')),redirect_stdout(io.StringIO()) as out:
+            ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
+        self.assertIn('used by another route',out.getvalue());self.assertEqual((self.panel.items,self.panel.cfg,self.state),before)
+    def test_configuration_change_during_confirmation_prevents_delete(self):
+        self.add(('US',)); original=copy.deepcopy(self.panel.items)
+        def answer(_):
+            self.panel.cfg['outbounds'].append({'tag':'other','protocol':'freedom'})
+            return 'DELETE INBOUNDS'
+        with patch.object(builtins,'input',side_effect=answer),redirect_stdout(io.StringIO()):
+            with self.assertRaises(ns['PanelError']): ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
+        self.assertEqual(self.panel.items,original);self.assertIn('US',self.state['countries'])
     def test_refuses_colliding_tag(self):
         self.panel.cfg['outbounds'].append({'tag':'node-app-US'})
         with self.assertRaises(ns['PanelError']): self.add()

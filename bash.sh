@@ -1670,62 +1670,100 @@ def add_countries(panel, root, state, path, codes, nodes):
 def del_countries(panel, root, state, path, codes):
     if not codes: return
     ins=panel.inbounds(); config,testurl=panel.template()
-    byid={x.get('id'):x for x in ins}
-    eligible=[]; blocked=[]
+    rules=config['routing']['rules']; outbounds=config['outbounds']; plans=[]; blocked=[]
+    def countref(value, tag):
+        if isinstance(value,dict): return sum(countref(v,tag) for v in value.values())
+        if isinstance(value,list): return sum(countref(v,tag) for v in value)
+        return int(isinstance(value,str) and value==tag)
     for c in dict.fromkeys(codes):
-        rec=state['countries'][c]; inbound=byid.get(rec['id'])
-        issue=None
-        if inbound is None:
-            matches=[i for i in ins if i.get('tag')==rec['inboundTag']]
-            issue='recorded inbound ID {} is absent'.format(rec['id'])
-            if matches: issue+='; matching tag exists under different ID(s): '+', '.join(str(i.get('id')) for i in matches)
-        elif inbound.get('tag')!=rec['inboundTag']:
-            issue='recorded inbound ID {} has a different tag'.format(rec['id'])
-        else:
+        rec=state['countries'].get(c)
+        if not isinstance(rec,dict) or rec.get('outboundTag')!='node-app-'+c:
+            blocked.append((c,'invalid recorded outbound tag')); continue
+        otag=rec['outboundTag']; matching_out=[o for o in outbounds if o.get('tag')==otag]
+        linked=[r for r in rules if r.get('outboundTag')==otag]
+        issue=None; tags=[]
+        if len(matching_out)>1: issue='duplicate outbound tags'
+        for rule in linked:
+            candidate=rule.get('inboundTag')
+            if not isinstance(candidate,list) or not candidate or not all(isinstance(t,str) and t for t in candidate):
+                issue='route is broad or has invalid inbound tags'; break
+            if set(rule)-{'type','inboundTag','outboundTag'} or rule.get('type','field')!='field':
+                issue='route has additional matching conditions'; break
+            tags.extend(candidate)
+        if not linked:
+            # Only the exact recorded inbound tag is eligible without a route.
+            itag=rec.get('inboundTag')
+            if itag!='node-app-in-'+c: issue='missing route and unrecognized recorded inbound tag'
+            else: tags=[itag]
+        tags=list(dict.fromkeys(tags)); matched=[]
+        for tag in tags:
+            found=[i for i in ins if i.get('tag')==tag]
+            if len(found)>1: issue='multiple inbounds share tag '+tag; break
+            if not found: continue
+            inbound=found[0]
+            if not isinstance(inbound.get('id'),int): issue='inbound has invalid ID'; break
             settings=obj(inbound.get('settings') or {})
-            if not isinstance(settings,dict) or settings.get('clients') or inbound.get('clientStats'):
-                issue='inbound contains clients or invalid settings'
-            expected=[r for r in config['routing']['rules'] if r.get('inboundTag')==[rec['inboundTag']] and r.get('outboundTag')==rec['outboundTag']]
-            if issue is None and len(expected)!=1: issue='managed route missing or modified'
-            if issue is None and any(rec['outboundTag']==r.get('outboundTag') and r not in expected for r in config['routing']['rules']): issue='outbound used by another route'
-            if issue is None and len([o for o in config['outbounds'] if o.get('tag')==rec['outboundTag']])!=1: issue='outbound missing or ambiguous'
-            def countref(value, tag):
-                if isinstance(value, dict): return sum(countref(v,tag) for v in value.values())
-                if isinstance(value, list): return sum(countref(v,tag) for v in value)
-                return int(isinstance(value,str) and value==tag)
-            if issue is None and (countref(config,rec['outboundTag'])!=2 or countref(config,rec['inboundTag'])!=1):
-                issue='managed tags have additional references'
-        if issue: blocked.append((c,issue))
-        else: eligible.append(c)
+            if not isinstance(settings,dict) or not isinstance(settings.get('clients',[]),list):
+                issue='inbound has invalid client settings'; break
+            # Refuse to remove an inbound referenced by any other route.
+            if any(r not in linked and (r.get('inboundTag')==tag or
+                   (isinstance(r.get('inboundTag'),list) and tag in r['inboundTag'])) for r in rules):
+                issue='inbound '+tag+' is used by another route'; break
+            matched.append((inbound,len(settings.get('clients',[]))))
+        # Other references to the outbound must not be silently overwritten.
+        if matching_out and countref(config,otag)!=1+len(linked): issue='outbound has additional references'
+        if issue: blocked.append((c,issue)); continue
+        plans.append({'code':c,'outbound':otag,'routes':linked,'inbounds':matched})
+    # Never delete the same inbound twice or across different selected countries.
+    owners={}
+    for plan in plans:
+        for inbound,_ in plan['inbounds']:
+            owners.setdefault(inbound['id'],[]).append(plan['code'])
+    shared={c for cs in owners.values() if len(cs)>1 for c in cs}
+    if shared:
+        blocked.extend((c,'inbound shared by selected countries') for c in sorted(shared))
+        plans=[plan for plan in plans if plan['code'] not in shared]
     if blocked:
-        print('  '+color('1;33','[!]')+' These countries cannot be safely deleted and will be skipped:')
+        print('  '+color('1;33','[!]')+' Skipped because identification is unsafe:')
         for c,issue in blocked: print('      '+c+': '+issue)
-        print('  [i] Their panel objects and saved state remain unchanged; inspect the panel and backups.')
-    if not eligible:
-        print('  [i] No selected countries can be safely deleted; no changes made.')
-        return
-    codes=eligible
+    if not plans:
+        print('  [i] No selected countries can be safely identified; no changes made.'); return
     header('CONFIRM DELETE')
-    print('  Delete inbound, outbound and routing: ' + ', '.join(codes))
-    if clean_input(input('  Type DELETE to confirm: ')) != 'DELETE': print('  Operation cancelled.'); return
+    print('  [!] Listed inbounds and their routes/outbounds will be deleted.')
+    print('  [!] No Delete All Clients API is called. Clients lose access through these inbounds.')
+    print('  [!] 3x-ui 3.12 detaches clients; other versions may differ. Back up the panel first.')
+    print('  [!] Failure may leave partial changes; inspect the panel and backup before retrying.')
+    for plan in plans:
+        print('  '+plan['code']+' | outbound: '+plan['outbound']+' | routes: '+str(len(plan['routes'])))
+        if not plan['inbounds']: print('    No linked inbound found; remaining managed objects/state will be removed.')
+        for inbound,count in plan['inbounds']:
+            print('    inbound ID: {} | tag: {} | port: {} | clients: {}'.format(inbound['id'],inbound.get('tag','?'),inbound.get('port','?'),count))
+    print('  [!] Xray may reload; this action can interrupt connected users.')
+    if clean_input(input('  Type DELETE INBOUNDS to confirm: '))!='DELETE INBOUNDS':
+        print('  Operation cancelled.'); return
     backup(root,config,ins)
     fresh,_=panel.template()
-    if fresh != config or stable_inbounds(panel.inbounds())!=stable_inbounds(ins): raise PanelError('Panel changed during confirmation; retry')
-    for c in codes:
-        rec=state['countries'][c]; new=copy.deepcopy(config)
-        new['routing']['rules']=[r for r in new['routing']['rules'] if not (r.get('inboundTag')==[rec['inboundTag']] and r.get('outboundTag')==rec['outboundTag'])]
-        new['outbounds']=[o for o in new['outbounds'] if o.get('tag')!=rec['outboundTag']]
+    if fresh!=config or stable_inbounds(panel.inbounds())!=stable_inbounds(ins):
+        raise PanelError('Panel changed during confirmation; no changes made; retry.')
+    for plan in plans:
+        c=plan['code']; rec=state['countries'][c]; new=copy.deepcopy(config)
+        new['routing']['rules']=[r for r in new['routing']['rules'] if r not in plan['routes']]
+        new['outbounds']=[o for o in new['outbounds'] if o.get('tag')!=plan['outbound']]
         fresh,_=panel.template()
-        if fresh!=config: raise PanelError('Xray template changed; refusing to overwrite')
+        if fresh!=config: raise PanelError('Xray template changed; refusing to overwrite.')
         panel.save(new,testurl)
         actual,_=panel.template()
-        if actual!=new: raise PanelError('Xray update not confirmed; inspect panel and backup')
-        rec['phase']='route-removed'; atomic(path,state)
-        now={i.get('id'):i for i in panel.inbounds()}.get(rec['id'])
-        if not now or now.get('tag')!=rec['inboundTag'] or obj(now.get('settings') or {}).get('clients') or now.get('clientStats'):
-            raise PanelError(c+': inbound changed after route removal; inspect panel and backup')
-        panel.delete(rec['id']); del state['countries'][c]; atomic(path,state); config=new
-        print('  ' + color('1;32', '[+]') + ' ' + c + ' deleted.')
+        if actual!=new: raise PanelError(c+': Xray update not confirmed; inspect the panel and backup.')
+        rec['phase']='route-removed'; atomic(path,state); config=new
+        for expected,_ in plan['inbounds']:
+            now={i.get('id'):i for i in panel.inbounds()}.get(expected['id'])
+            if not now or stable_inbounds([now])!=stable_inbounds([expected]):
+                raise PanelError(c+': inbound changed after route removal; inspect panel and backup.')
+            panel.delete(expected['id'])
+            if any(i.get('id')==expected['id'] for i in panel.inbounds()):
+                raise PanelError(c+': inbound deletion not confirmed; inspect panel and backup.')
+        del state['countries'][c]; atomic(path,state)
+        print('  '+color('1;32','[+]')+' '+c+' deleted.')
 
 
 def panel_lock_owners(path):

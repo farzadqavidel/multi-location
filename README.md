@@ -103,10 +103,13 @@ On the **same host**, with a compatible 3x-ui panel (API verified against 3.12.0
    be able to read them.
    **No clients are created**; add clients through 3x-ui before attempting to
    connect. Open the chosen TCP inbound ports in the firewall if necessary.
-5. The delete menu removes only objects tracked by this manager. If a selected country
-   has a missing or changed inbound, clients, or conflicting references, it is reported and
-   skipped; other eligible countries are listed for explicit confirmation. Skipped records
-   and objects remain unchanged for manual review. No client-bearing inbound is deleted.
+5. The delete menu locates inbounds via managed outbounds and their routing rules,
+   previews inbound IDs, tags, ports and client counts, and requires `DELETE INBOUNDS`.
+   It calls the panel's inbound delete endpoint, **not** Delete All Clients. In tested
+   3x-ui 3.12.0 this detaches clients while retaining their global records; they lose
+   access through the deleted inbound. Other versions may behave differently. Shared,
+   broad or ambiguous routes are skipped for review. A private backup is taken, but
+   panel changes may still be partial after an API or network failure.
 
 The 3x-ui menu can be opened in multiple sessions, while add/delete operations
 use a separate lock to prevent simultaneous panel changes. If another operation
