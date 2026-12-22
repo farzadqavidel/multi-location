@@ -78,32 +78,64 @@ class Tests(unittest.TestCase):
              patch.object(builtins,'input',side_effect=AssertionError('No prompt expected')), \
              redirect_stdout(io.StringIO()) as out:
             ns['add_countries'](self.panel,self.root,self.state,self.path,['US','SG','US'],self.nodes)
-        self.assertIn('No new countries to add',out.getvalue())
+        self.assertIn('No new countries can be added',out.getvalue())
         self.assertEqual((self.panel.items,self.panel.cfg,self.state),(old_in,old_cfg,old_state))
-    def test_incomplete_managed_state_blocks_batch_without_changes(self):
+    def test_incomplete_state_skips_country_and_adds_other(self):
         self.state['countries']['US']={'phase':'inbound-created'}
-        before=copy.deepcopy((self.panel.items,self.panel.cfg,self.state))
-        with self.assertRaises(ns['PanelError']) as err: self.add(('US','SG'))
-        self.assertIn('managed state is incomplete',str(err.exception))
-        self.assertEqual((self.panel.items,self.panel.cfg,self.state),before)
-    def test_missing_managed_objects_block_batch_without_changes(self):
+        with redirect_stdout(io.StringIO()) as out: self.add(('US','SG'))
+        self.assertIn('US  |  not added  |  incomplete saved state',out.getvalue())
+        self.assertIn('SG  |  added',out.getvalue());self.assertEqual(self.state['countries']['US']['phase'],'inbound-created')
+    def test_missing_inbound_with_outbound_still_present_skips_only_that_country(self):
         self.add(('US',));self.panel.items=[]
-        before=copy.deepcopy((self.panel.items,self.panel.cfg,self.state))
-        with self.assertRaises(ns['PanelError']) as err: self.add(('US','SG'))
-        self.assertIn('managed objects are missing or changed',str(err.exception))
-        self.assertEqual((self.panel.items,self.panel.cfg,self.state),before)
-    def test_mixed_unmanaged_collision_blocks_batch_without_changes(self):
-        self.add(('US',)); self.panel.cfg['outbounds'].append({'tag':'node-app-SG','protocol':'freedom'})
-        before=copy.deepcopy((self.panel.items,self.panel.cfg,self.state))
-        with self.assertRaises(ns['PanelError']) as err: self.add(('US','SG'))
-        self.assertIn('Conflicting unmanaged tag for SG',str(err.exception))
-        self.assertEqual((self.panel.items,self.panel.cfg,self.state),before)
-    def test_conflicting_existing_route_blocks_new_country_without_changes(self):
-        self.add(('US',));self.panel.cfg['routing']['rules'].append({'type':'field','inboundTag':['node-app-in-SG'],'outboundTag':'direct'})
-        before=copy.deepcopy((self.panel.items,self.panel.cfg,self.state))
-        with self.assertRaises(ns['PanelError']) as err: self.add(('US','SG'))
-        self.assertIn('Conflicting unmanaged tag for SG',str(err.exception))
-        self.assertEqual((self.panel.items,self.panel.cfg,self.state),before)
+        old=copy.deepcopy(self.state['countries']['US'])
+        with redirect_stdout(io.StringIO()) as out: self.add(('US','SG'))
+        self.assertIn('US  |  not added  |  existing objects or saved state differ',out.getvalue())
+        self.assertIn('SG  |  added',out.getvalue());self.assertEqual(self.state['countries']['US'],old)
+    def test_conflicting_unmanaged_outbound_skips_only_that_country(self):
+        self.panel.cfg['outbounds'].append({'tag':'node-app-US','protocol':'freedom'})
+        with redirect_stdout(io.StringIO()) as out: self.add(('US','SG'))
+        self.assertIn('US  |  not added  |  conflicting unmanaged',out.getvalue())
+        self.assertIn('SG  |  added',out.getvalue());self.assertEqual(self.panel.cfg['outbounds'][2]['protocol'],'freedom')
+    def test_conflicting_existing_route_skips_only_that_country(self):
+        self.panel.cfg['routing']['rules'].append({'type':'field','inboundTag':['node-app-in-US'],'outboundTag':'direct'})
+        with redirect_stdout(io.StringIO()) as out: self.add(('US','SG'))
+        self.assertIn('US  |  not added  |  conflicting unmanaged',out.getvalue())
+        self.assertIn('SG  |  added',out.getvalue())
+    def test_recreates_absent_managed_objects_with_state_backup(self):
+        old={'id':4432,'inboundTag':'node-app-in-US','outboundTag':'node-app-US','port':20002,'phase':'complete'}
+        self.state['countries']['US']=copy.deepcopy(old)
+        with redirect_stdout(io.StringIO()) as out: self.add(('US',))
+        self.assertIn('US  |  added',out.getvalue());self.assertNotEqual(self.state['countries']['US']['id'],old['id'])
+        backups=list((Path(self.root)/'xui-backups').glob('state-*.json'));self.assertEqual(len(backups),1)
+        self.assertEqual(json.loads(backups[0].read_text())['countries']['US'],old)
+    def test_reused_id_blocks_recreate_without_touching_unrelated_inbound(self):
+        self.state['countries']['US']={'id':23,'inboundTag':'node-app-in-US','outboundTag':'node-app-US','port':20002,'phase':'complete'}
+        self.panel.items=[{'id':23,'tag':'unrelated','port':444}];old=copy.deepcopy(self.panel.items[0])
+        with redirect_stdout(io.StringIO()) as out: self.add(('US','SG'))
+        self.assertIn('US  |  not added',out.getvalue());self.assertIn('SG  |  added',out.getvalue())
+        self.assertEqual(self.panel.items[0],old)
+    def test_per_country_planning_failure_skips_only_failed_country(self):
+        orig=ns['build']
+        def build(code,*args):
+            if code=='US': raise ns['PanelError']('test build failure')
+            return orig(code,*args)
+        with patch.dict(ns, {'build':build,'check_cert':lambda *_:('/cert','/key')}), \
+             patch.object(builtins,'input',return_value='yes'),redirect_stdout(io.StringIO()) as out:
+            ns['add_countries'](self.panel,self.root,self.state,self.path,['US','SG'],self.nodes)
+        self.assertIn('US  |  not added  |  planning failed',out.getvalue());self.assertIn('SG  |  added',out.getvalue())
+    def test_add_ambiguous_network_failure_stops_following_mutations(self):
+        def fail(_): raise OSError('timeout after send')
+        self.panel.add=fail
+        with redirect_stdout(io.StringIO()) as out:self.add(('US','SG'))
+        self.assertIn('US  |  not added  |  possibly partial',out.getvalue())
+        self.assertIn('SG  |  not added  |  stopped after uncertain panel change',out.getvalue())
+    def test_cancel_add_reports_all_selected_results(self):
+        self.state['countries']['US']={'phase':'inbound-created'}
+        with patch.dict(ns, {'check_cert':lambda *_:('/cert','/key')}), \
+             patch.object(builtins,'input',return_value='no'),redirect_stdout(io.StringIO()) as out:
+            ns['add_countries'](self.panel,self.root,self.state,self.path,['US','SG'],self.nodes)
+        self.assertIn('US  |  not added  |  incomplete saved state',out.getvalue())
+        self.assertIn('SG  |  not added  |  cancelled',out.getvalue());self.assertFalse(self.panel.items)
     def test_menu_all_skips_old_and_creates_only_new(self):
         self.add(('US',)); before=copy.deepcopy(self.panel.items[0])
         (Path(self.root)/'xui-managed.json').write_text(json.dumps(self.state))
@@ -195,16 +227,17 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.panel.items,original);self.assertIn('US',self.state['countries'])
     def test_refuses_colliding_tag(self):
         self.panel.cfg['outbounds'].append({'tag':'node-app-US'})
-        with self.assertRaises(ns['PanelError']): self.add()
-        self.assertEqual(len(self.panel.items),0)
+        with redirect_stdout(io.StringIO()) as out:self.add()
+        self.assertIn('conflicting unmanaged',out.getvalue());self.assertEqual(len(self.panel.items),0)
     def test_refuses_shadow_rule(self):
         self.panel.cfg['routing']['rules'].append({'type':'field','network':'tcp,udp','outboundTag':'direct'})
-        with self.assertRaises(ns['PanelError']): self.add()
-        self.assertEqual(len(self.panel.items),0)
-    def test_failed_update_records_partial_state(self):
+        with redirect_stdout(io.StringIO()) as out:self.add()
+        self.assertIn('broad routing rule',out.getvalue());self.assertEqual(len(self.panel.items),0)
+    def test_failed_update_records_partial_state_and_stops_batch(self):
         def fail(*a): raise ns['PanelError']('simulated failure')
         self.panel.save=fail
-        with self.assertRaises(ns['PanelError']): self.add()
+        with redirect_stdout(io.StringIO()) as out:self.add(('US','SG'))
+        self.assertIn('possibly partial',out.getvalue());self.assertIn('stopped after uncertain panel change',out.getvalue())
         self.assertEqual(len(self.panel.items),1)
         with open(self.path) as f: self.assertEqual(json.load(f)['countries']['US']['phase'],'inbound-created')
     def test_traffic_counters_do_not_cause_false_conflict(self):

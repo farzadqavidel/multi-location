@@ -92,9 +92,11 @@ On the **same host**, with a compatible 3x-ui panel (API verified against 3.12.0
    the detailed output.
 4. Select numbered countries or country codes (comma-separated), or `99` / `ALL` for all. The manager previews the changes and
    skips countries already tracked as complete after checking their managed objects. Only new
-   countries are previewed for confirmation; if all selected countries are already managed,
-   no panel changes are made. Incomplete state, missing tracked objects or unmanaged tag
-   conflicts stop the batch for manual review rather than overwriting them. It creates an empty VLESS/TCP/TLS inbound named with
+   countries are previewed for confirmation. When all known managed objects and the recorded
+   ID are absent, a complete but stale record may be recreated after confirmation and a state
+   backup. Incomplete state, ambiguous missing objects or unmanaged tag conflicts are reported
+   and skipped individually. A per-country report lists added, existing and not-added entries.
+   A global error or uncertain API write stops further changes to avoid compounding partial state. It creates an empty VLESS/TCP/TLS inbound named with
    flag and country, a local SOCKS outbound and a matching inbound-tag route. New inbounds
    use the panel hostname as SNI, TLS 1.2–1.3, Chrome uTLS fingerprint, h2 and HTTP/1.1
    ALPN, and the panel's certificate/key file paths. Cipher suites remain automatic; the

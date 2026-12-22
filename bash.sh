@@ -1601,71 +1601,108 @@ def load_state(path, panel):
     return state
 
 def add_countries(panel, root, state, path, codes, nodes):
+    codes=list(dict.fromkeys(codes))
     if not codes: return
-    # Classify under the panel mutation lock using fresh panel and state data.
-    # A recorded complete item is skipped only if its three managed objects
-    # still exist in the expected locations; partial state requires review.
-    ins=panel.inbounds(); config,testurl=panel.template()
-    tags={x.get('tag') for x in ins}; outs={x.get('tag') for x in config['outbounds']}
-    rules=config['routing']['rules']; already=[]; new_codes=[]
-    for c in dict.fromkeys(codes):
-        rec=state['countries'].get(c)
-        if c in state['countries']:
-            if not isinstance(rec,dict) or rec.get('phase')!='complete':
-                raise PanelError(c+': managed state is incomplete; inspect the panel and backup before retrying. No new countries were added.')
+    results={c:('not added','not processed') for c in codes}
+    def report():
+        header('ADD COUNTRIES REPORT')
+        for code in codes:
+            label,reason=results[code]
+            print('  {}  |  {}{}'.format(code,label,('  |  '+reason) if reason else ''))
+    try:
+        ins=panel.inbounds(); config,testurl=panel.template()
+        tags={x.get('tag') for x in ins}; outs={x.get('tag') for x in config['outbounds']}
+        rules=config['routing']['rules']; new_codes=[]; stale={}
+        for c in codes:
             itag='node-app-in-'+c; otag='node-app-'+c
-            matching_in=[i for i in ins if i.get('tag')==itag]
-            matching_out=[o for o in config['outbounds'] if o.get('tag')==otag]
-            matching_rule=[r for r in rules if r.get('inboundTag')==[itag] and r.get('outboundTag')==otag]
-            if (rec.get('inboundTag')!=itag or rec.get('outboundTag')!=otag
-                or len(matching_in)!=1 or len(matching_out)!=1 or len(matching_rule)!=1
-                or matching_in[0].get('id')!=rec.get('id') or matching_in[0].get('port')!=rec.get('port')):
-                raise PanelError(c+': managed objects are missing or changed; inspect the panel and backup before retrying. No new countries were added.')
-            already.append(c); continue
-        itag='node-app-in-'+c; otag='node-app-'+c
-        route_conflict=any(r.get('outboundTag')==otag or
-                           (isinstance(r.get('inboundTag'),list) and itag in r['inboundTag']) or
-                           r.get('inboundTag')==itag for r in rules)
-        if itag in tags or otag in outs or route_conflict:
-            raise PanelError('Conflicting unmanaged tag for '+c+'; inspect the panel. No new countries were added.')
-        new_codes.append(c)
-    if already:
-        print('  ' + color('1;36','[i]') + ' Already managed; skipping: ' + ', '.join(already))
-    if not new_codes:
-        print('  ' + color('1;32','[+]') + ' No new countries to add; existing settings are unchanged.')
-        return
-    if any(broad(x) for x in rules): raise PanelError('Existing broad routing rule may shadow new rules; no changes made')
-    cert,key=check_cert(panel)
-    used={x.get('port') for x in ins if isinstance(x.get('port'),int)}
-    plans=[]
-    for c in new_codes:
-        n=nodes[c]; p=alloc_port(used); plans.append((c,build(c,n['name'],n['flag'],n['port'],p,panel.domain,cert,key)))
-    header('CONFIRM ADD')
-    for c,(ib,_,_) in plans:
-        print('  ' + color('1;32', c) + '  |  inbound: ' + str(ib['port']) + '  ->  SOCKS: ' + str(nodes[c]['port']))
-    print('\n  [!] Xray may reload or restart; no clients will be created.')
-    if clean_input(input('  Type YES to confirm: ')).lower() != 'yes': print('  Operation cancelled.'); return
-    backup(root,config,ins)
-    # Refuse concurrent external edits, rather than overwrite them.
-    fresh,_=panel.template()
-    if fresh != config or stable_inbounds(panel.inbounds())!=stable_inbounds(ins): raise PanelError('Panel changed during confirmation; retry')
-    for code,(ib,out,rule) in plans:
-        result=panel.add(ib); ident=result['id']
-        if result.get('tag') != ib['tag']:
-            raise PanelError(f'{code}: panel returned unexpected tag for inbound {ident}; inspect panel manually')
-        state['countries'][code]={'id':ident,'inboundTag':ib['tag'],'outboundTag':out['tag'],'port':ib['port'],'phase':'inbound-created'}
-        atomic(path,state)
-        new=copy.deepcopy(config); new['outbounds'].append(out); new['routing']['rules'].append(rule)
-        try:
-            fresh,_=panel.template()
-            if fresh != config: raise PanelError('Xray template changed; refusing to overwrite')
-            panel.save(new,testurl)
-            actual,_=panel.template()
-            if actual != new: raise PanelError('Xray update not confirmed')
-        except Exception as exc:
-            raise PanelError(f'{code}: inbound {ident} created; update may be partial. State and backup retained; inspect panel before retry. {exc}') from exc
-        state['countries'][code]['phase']='complete'; atomic(path,state); config=new
-        print('  ' + color('1;32', '[+]') + ' ' + code + ' added.')
+            matched_in=[i for i in ins if i.get('tag')==itag]
+            matched_out=[o for o in config['outbounds'] if o.get('tag')==otag]
+            related=[r for r in rules if r.get('outboundTag')==otag or r.get('inboundTag')==itag or
+                     (isinstance(r.get('inboundTag'),list) and itag in r['inboundTag'])]
+            rec=state['countries'].get(c)
+            if c in state['countries']:
+                if not isinstance(rec,dict) or rec.get('phase')!='complete':
+                    results[c]=('not added','incomplete saved state; inspect panel and backup'); continue
+                exact=[r for r in related if r.get('inboundTag')==[itag] and r.get('outboundTag')==otag]
+                if (rec.get('inboundTag')==itag and rec.get('outboundTag')==otag and len(matched_in)==1
+                    and len(matched_out)==1 and len(exact)==1 and matched_in[0].get('id')==rec.get('id')
+                    and matched_in[0].get('port')==rec.get('port')):
+                    results[c]=('already exists','skipped without changes'); continue
+                # Recreate only when all known managed objects and the recorded ID are absent.
+                # An ID reused by another inbound or any remaining tag/rule is ambiguous.
+                if (rec.get('inboundTag')==itag and rec.get('outboundTag')==otag
+                    and not matched_in and not matched_out and not related
+                    and not any(i.get('id')==rec.get('id') for i in ins)):
+                    stale[c]=copy.deepcopy(rec); new_codes.append(c); continue
+                results[c]=('not added','existing objects or saved state differ; review required'); continue
+            if matched_in or matched_out or related:
+                results[c]=('not added','conflicting unmanaged tag or route; review required'); continue
+            new_codes.append(c)
+        already=[c for c in codes if results[c][0]=='already exists']
+        if already: print('  '+color('1;36','[i]')+' Already managed; skipping: '+', '.join(already))
+        if not new_codes:
+            print('  [i] No new countries can be added; existing settings are unchanged.'); return
+        if any(broad(x) for x in rules):
+            for c in new_codes: results[c]=('not added','broad routing rule may shadow new routes')
+            return
+        try: cert,key=check_cert(panel)
+        except (PanelError,OSError,ValueError) as exc:
+            for c in new_codes: results[c]=('not added','TLS certificate check failed: '+str(exc))
+            return
+        used={x.get('port') for x in ins if isinstance(x.get('port'),int)};plans=[]
+        for c in new_codes:
+            try:
+                n=nodes[c]; p=alloc_port(used)
+                plans.append((c,build(c,n['name'],n['flag'],n['port'],p,panel.domain,cert,key)))
+                results[c]=('not added','awaiting confirmation')
+            except (PanelError,OSError,ValueError,KeyError,TypeError) as exc:
+                results[c]=('not added','planning failed: '+str(exc))
+        if not plans: return
+        header('CONFIRM ADD')
+        for c,(ib,_,_) in plans:
+            print('  '+color('1;32',c)+'  |  inbound: '+str(ib['port'])+'  ->  SOCKS: '+str(nodes[c]['port']))
+            if c in stale: print('    [i] Old managed objects and ID are absent; recreate and replace stale state.')
+        print('\n  [!] Xray may reload or restart; no clients will be created.')
+        if clean_input(input('  Type YES to confirm: ')).lower()!='yes':
+            for c,_ in plans: results[c]=('not added','cancelled')
+            return
+        backup(root,config,ins)
+        if stale:
+            backup_dir=os.path.join(root,'xui-backups')
+            atomic(os.path.join(backup_dir,'state-'+str(time.time_ns())+'.json'),state)
+        fresh,_=panel.template()
+        if fresh!=config or stable_inbounds(panel.inbounds())!=stable_inbounds(ins):
+            for c,_ in plans: results[c]=('not added','panel changed during confirmation; retry')
+            return
+        for idx,(code,(ib,out,rule)) in enumerate(plans):
+            try:
+                # API failure may occur after the server committed a write. Never
+                # continue to another mutation when the result is uncertain.
+                result=panel.add(ib); ident=result['id']
+                if result.get('tag')!=ib['tag']:
+                    raise PanelError('panel returned unexpected tag for inbound '+str(ident))
+                state['countries'][code]={'id':ident,'inboundTag':ib['tag'],'outboundTag':out['tag'],'port':ib['port'],'phase':'inbound-created'}
+                atomic(path,state)
+                new=copy.deepcopy(config); new['outbounds'].append(out); new['routing']['rules'].append(rule)
+                fresh,_=panel.template()
+                if fresh!=config: raise PanelError('Xray template changed; refusing to overwrite')
+                panel.save(new,testurl)
+                actual,_=panel.template()
+                if actual!=new: raise PanelError('Xray update not confirmed')
+                state['countries'][code]['phase']='complete';atomic(path,state);config=new
+                results[code]=('added','')
+                print('  '+color('1;32','[+]')+' '+code+' added.')
+            except (PanelError,OSError,ValueError,KeyError,TypeError) as exc:
+                results[code]=('not added','possibly partial; inspect panel and backup: '+str(exc))
+                for later,_ in plans[idx+1:]: results[later]=('not added','stopped after uncertain panel change')
+                break
+    except (PanelError,OSError,ValueError,KeyError,TypeError) as exc:
+        for c in codes:
+            if results[c][1] in ('not processed','awaiting confirmation'):
+                results[c]=('not added','panel or backup error: '+str(exc))
+    finally:
+        report()
+
 
 def del_countries(panel, root, state, path, codes):
     if not codes: return

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — per-country 3x-ui add report
+
+- Check each selected country separately, skip ambiguous or conflicting entries, and report added, existing and not-added countries.
+- Recreate a complete stale record only if its recorded ID and known managed objects are absent, with a state backup; stop on uncertain API writes.
+
 ## Unreleased — consistent confirmations
 
 - Use YES (case-insensitive) for existing confirmations across menus, including inbound deletion, credential removal, uninstall and lock recovery.
