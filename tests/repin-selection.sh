@@ -23,7 +23,7 @@ reset_nodes() {
     done
 }
 # Explicit selection, duplicate entries, and mixed ID/country format.
-repin_selected_menu <<< $'03,CA,03\nYES\n' > "$TMP/out" 2>&1
+repin_selected_menu <<< $'03,CA,03\nyes\n' > "$TMP/out" 2>&1
 [ "$(tr '\n' ' ' < "$TMP/calls")" = 'US CA ' ]
 [ "$(cat "$(node_conf FR 9083)")" = config-FR ]
 [ "$(cat "$(node_conf TR 9081)")" = config-TR ]
@@ -31,7 +31,7 @@ grep -q 'RE-PIN (IP may change' "$TMP/out"
 grep -q 'KEEP (not re-pinned' "$TMP/out"
 grep -q '\[04\] FR' "$TMP/out"
 reset_nodes
-repin_selected_menu <<< $'ALL,!FR,!03\nYES\n' > "$TMP/out" 2>&1
+repin_selected_menu <<< $'ALL,!FR,!03\nYeS\n' > "$TMP/out" 2>&1
 [ "$(tr '\n' ' ' < "$TMP/calls")" = 'TR CA ' ]
 [ "$(cat "$(node_conf FR 9083)")" = config-FR ]
 [ "$(cat "$(node_conf US 9082)")" = config-US ]

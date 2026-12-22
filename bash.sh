@@ -754,8 +754,8 @@ uninstall_engine() {
     check_root
     draw_header
     err "WARNING: This will completely remove Tor and all node configurations."
-    read -r -p "Are you sure? (y/n): " confirm
-    [ "$confirm" != "y" ] && return
+    read -r -p "Type YES to confirm: " confirm || return
+    [ "${confirm,,}" = yes ] || { log "Cancelled; no changes made."; return; }
     local idx code port
     for idx in "${ORDER[@]}"; do
         IFS=':' read -r code _ port <<< "${NODES[$idx]}"
@@ -1174,7 +1174,7 @@ repin_selected_menu() {
     warn "Selected nodes may get a different IP, even if the previous exit was faster."
     warn "Scheduled optimizer or auto-heal settings are unchanged and may later change other IPs."
     read -r -p "Type YES to re-pin only the selected nodes: " confirm || return 0
-    if [ "$confirm" != YES ]; then log "Cancelled; no nodes were changed."; return 0; fi
+    if [ "${confirm,,}" != yes ]; then log "Cancelled; no nodes were changed."; return 0; fi
     if run_locked repin_selected_nodes selected repin_expected; then
         ok "Selected nodes processed. Skipped nodes were not changed by this action."
     else
@@ -1224,7 +1224,7 @@ exit_manager() {
             7)
                 warn "This can automatically change fixed IPs and download test data."
                 read -r -p "Type YES to enable: " confirm
-                if [ "$confirm" = YES ]; then
+                if [ "${confirm,,}" = yes ]; then
                     printf '%s\n' '15 */6 * * * root /usr/local/bin/node-app --optimize >> /var/log/node-app-optimize.log 2>&1' > /etc/cron.d/node_app_optimize
                     chmod 644 /etc/cron.d/node_app_optimize
                     ok "Optimizer scheduled; cron must be running."
@@ -1644,7 +1644,7 @@ def add_countries(panel, root, state, path, codes, nodes):
     for c,(ib,_,_) in plans:
         print('  ' + color('1;32', c) + '  |  inbound: ' + str(ib['port']) + '  ->  SOCKS: ' + str(nodes[c]['port']))
     print('\n  [!] Xray may reload or restart; no clients will be created.')
-    if clean_input(input('  Type YES to confirm: ')) != 'YES': print('  Operation cancelled.'); return
+    if clean_input(input('  Type YES to confirm: ')).lower() != 'yes': print('  Operation cancelled.'); return
     backup(root,config,ins)
     # Refuse concurrent external edits, rather than overwrite them.
     fresh,_=panel.template()
@@ -1739,7 +1739,7 @@ def del_countries(panel, root, state, path, codes):
         for inbound,count in plan['inbounds']:
             print('    inbound ID: {} | tag: {} | port: {} | clients: {}'.format(inbound['id'],inbound.get('tag','?'),inbound.get('port','?'),count))
     print('  [!] Xray may reload; this action can interrupt connected users.')
-    if clean_input(input('  Type DELETE INBOUNDS to confirm: '))!='DELETE INBOUNDS':
+    if clean_input(input('  Type YES to confirm: ')).lower()!='yes':
         print('  Operation cancelled.'); return
     backup(root,config,ins)
     fresh,_=panel.template()
@@ -1905,7 +1905,7 @@ def main():
                         del_countries(panel,root,state,path,codes)
             elif action=='7':
                 print('  [!] Only the URL and token will be deleted; nodes, inbounds and routes are unchanged.')
-                if clean_input(input('  Type DELETE to confirm: '))=='DELETE':
+                if clean_input(input('  Type YES to confirm: ')).lower()=='yes':
                     if delete_credentials(root): print('  [+] Saved credentials deleted.')
                     else: print('  [i] No credentials are saved.')
                     return
@@ -2481,9 +2481,9 @@ def main():
             print('  [!] Not an eligible stopped node-app session. Nothing was changed.'); continue
         if not hasattr(os,'pidfd_open') or not hasattr(signal,'pidfd_send_signal'):
             print('  [!] Safe PID handles are unavailable; no process was stopped.'); continue
-        print('  [!] This permanently terminates the stopped shell, not Tor.')
+        print('  [!] This permanently terminates stopped shell PID {}, not Tor.'.format(pid))
         print('  [!] Any interrupted operation may be incomplete. Other holders may retain the lock.')
-        if input('  Type CLOSE {} to confirm: '.format(pid)).strip() != 'CLOSE {}'.format(pid):
+        if input('  Type YES to confirm: ').strip().lower() != 'yes':
             print('  Cancelled.'); continue
         try:
             pfd=os.pidfd_open(pid,0)

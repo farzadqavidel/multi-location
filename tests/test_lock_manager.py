@@ -46,7 +46,7 @@ class LockUI(unittest.TestCase):
         self.assertFalse(ns['status'](str(self.lock))[0])
     @unittest.skipUnless(hasattr(os,'pidfd_open') and hasattr(signal,'pidfd_send_signal'),'pidfd required')
     def test_explicit_confirmation_closes_stopped_shell_and_releases_lock(self):
-        p=self.holder(stopped=True);out=self.run_menu(['2',str(p.pid),'CLOSE '+str(p.pid),'0'])
+        p=self.holder(stopped=True);out=self.run_menu(['2',str(p.pid),'yes','0'])
         p.wait(timeout=5)
         self.assertEqual(p.returncode,-signal.SIGKILL)
         self.assertIn('Termination requested',out)

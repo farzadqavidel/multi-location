@@ -104,7 +104,7 @@ On the **same host**, with a compatible 3x-ui panel (API verified against 3.12.0
    **No clients are created**; add clients through 3x-ui before attempting to
    connect. Open the chosen TCP inbound ports in the firewall if necessary.
 5. The delete menu locates inbounds via managed outbounds and their routing rules,
-   previews inbound IDs, tags, ports and client counts, and requires `DELETE INBOUNDS`.
+   previews inbound IDs, tags, ports and client counts, and requires `YES`.
    It calls the panel's inbound delete endpoint, **not** Delete All Clients. In tested
    3x-ui 3.12.0 this detaches clients while retaining their global records; they lose
    access through the deleted inbound. Other versions may behave differently. Shared,
@@ -171,7 +171,7 @@ non-interactive commands still fail fast on contention.
 Use main menu option `10` to inspect the node-operation lock. The process list shows
 who has the file open, not necessarily who owns the kernel lock. Option `2` can request
 termination only for a positively identified, stopped `node-app` Bash process with no
-live children, after typing `CLOSE <PID>`. It never deletes the lock file or terminates
+live children, after typing `YES`. It never deletes the lock file or terminates
 Tor. It requires Linux pidfd support, rechecks process identity and state, and refuses
 unsafe or ambiguous cases. An interrupted operation may be incomplete, and another
 process may still hold the lock. Review state after recovery. This menu is separate from

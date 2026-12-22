@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — consistent confirmations
+
+- Use YES (case-insensitive) for existing confirmations across menus, including inbound deletion, credential removal, uninstall and lock recovery.
+
 ## Unreleased — route-based inbound deletion
 
 - Identify linked inbounds through managed outbound routes and preview IDs, tags, ports and client counts before explicit confirmation.

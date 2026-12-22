@@ -52,7 +52,7 @@ class Tests(unittest.TestCase):
         self.assertEqual([o['tag'] for o in self.panel.cfg['outbounds']],['direct','blocked','node-app-US','node-app-SG'])
         self.assertEqual(self.panel.cfg['routing']['rules'][0]['outboundTag'],'blocked')
         self.assertEqual(self.state['countries']['US']['phase'],'complete')
-        with patch.object(builtins,'input',return_value='DELETE INBOUNDS'):
+        with patch.object(builtins,'input',return_value='yes'):
             ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
         self.assertEqual([x['tag'] for x in self.panel.items],['node-app-in-SG'])
         self.assertEqual([o['tag'] for o in self.panel.cfg['outbounds']],['direct','blocked','node-app-SG'])
@@ -120,22 +120,35 @@ class Tests(unittest.TestCase):
         self.add(('US','SG'))
         self.panel.items[0]['settings']['clients']=[{'id':'same-client'}]
         self.panel.items[1]['settings']['clients']=[{'id':'same-client'}]
-        with patch.object(builtins,'input',return_value='DELETE INBOUNDS'),redirect_stdout(io.StringIO()) as out:
+        with patch.object(builtins,'input',return_value='yes'),redirect_stdout(io.StringIO()) as out:
             ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
         self.assertIn('clients: 1',out.getvalue())
         self.assertIn('No Delete All Clients API',out.getvalue())
         self.assertEqual(self.panel.items[0]['settings']['clients'],[{'id':'same-client'}])
         self.assertEqual(self.panel.items[0]['tag'],'node-app-in-SG')
+    def test_delete_confirmation_accepts_mixed_case_yes_and_rejects_other_text(self):
+        self.add(('US',)); before=copy.deepcopy((self.panel.items,self.panel.cfg,self.state))
+        with patch.object(builtins,'input',return_value='DELETE INBOUNDS'),redirect_stdout(io.StringIO()):
+            ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
+        self.assertEqual((self.panel.items,self.panel.cfg,self.state),before)
+        with patch.object(builtins,'input',return_value='  YeS  '),redirect_stdout(io.StringIO()):
+            ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
+        self.assertFalse(self.panel.items)
+    def test_add_confirmation_accepts_lowercase_yes(self):
+        with patch.dict(ns, {'check_cert':lambda *_:('/cert','/key')}), \
+             patch.object(builtins,'input',return_value='yes'),redirect_stdout(io.StringIO()):
+            ns['add_countries'](self.panel,self.root,self.state,self.path,['US'],self.nodes)
+        self.assertEqual(len(self.panel.items),1)
     def test_route_identifies_inbound_after_id_changed(self):
         self.add(('US',)); self.panel.items[0]['id']=999
-        with patch.object(builtins,'input',return_value='DELETE INBOUNDS'), redirect_stdout(io.StringIO()) as out:
+        with patch.object(builtins,'input',return_value='yes'), redirect_stdout(io.StringIO()) as out:
             ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
         self.assertIn('inbound ID: 999',out.getvalue())
         self.assertEqual(self.panel.items,[]);self.assertNotIn('US',self.state['countries'])
     def test_reassigned_id_does_not_delete_unrelated_inbound(self):
         self.add(('US',)); self.panel.items[0]['tag']='unrelated'
         before=copy.deepcopy(self.panel.items[0])
-        with patch.object(builtins,'input',return_value='DELETE INBOUNDS'),redirect_stdout(io.StringIO()) as out:
+        with patch.object(builtins,'input',return_value='yes'),redirect_stdout(io.StringIO()) as out:
             ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
         self.assertIn('No linked inbound found',out.getvalue())
         self.assertEqual(self.panel.items,[before])
@@ -156,7 +169,7 @@ class Tests(unittest.TestCase):
     def test_missing_inbound_removes_only_recorded_route_and_outbound_after_confirmation(self):
         self.add(('US','SG'));missing=self.state['countries']['US']['id']
         self.panel.items=[item for item in self.panel.items if item['id']!=missing]
-        with patch.object(builtins,'input',return_value='DELETE INBOUNDS'),redirect_stdout(io.StringIO()) as out:
+        with patch.object(builtins,'input',return_value='yes'),redirect_stdout(io.StringIO()) as out:
             ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
         self.assertIn('No linked inbound found',out.getvalue());self.assertNotIn('US',self.state['countries'])
         self.assertEqual(self.panel.items[0]['tag'],'node-app-in-SG')
@@ -176,7 +189,7 @@ class Tests(unittest.TestCase):
         self.add(('US',)); original=copy.deepcopy(self.panel.items)
         def answer(_):
             self.panel.cfg['outbounds'].append({'tag':'other','protocol':'freedom'})
-            return 'DELETE INBOUNDS'
+            return 'yes'
         with patch.object(builtins,'input',side_effect=answer),redirect_stdout(io.StringIO()):
             with self.assertRaises(ns['PanelError']): ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
         self.assertEqual(self.panel.items,original);self.assertIn('US',self.state['countries'])
@@ -396,7 +409,7 @@ class Tests(unittest.TestCase):
         statepath.write_text(json.dumps(state))
         with patch.dict(os.environ, {'NODE_APP_BASE':self.root}), \
              patch.dict(ns, {'Panel':lambda *_:self.panel,'check_cert':lambda *_:('/cert','/key'),'read_secret':lambda *_:'new-token'}), \
-             patch.object(builtins,'input',side_effect=['6','https://panel.example/test','7','DELETE']), \
+             patch.object(builtins,'input',side_effect=['6','https://panel.example/test','7','yes']), \
              redirect_stdout(io.StringIO()):
             ns['main']()
         self.assertIsNone(ns['load_credentials'](self.root))
