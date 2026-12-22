@@ -1450,7 +1450,13 @@ def build(code, name, flag, socks, port, domain, cert, key):
     inbound={'remark':flag+' '+name,'enable':True,'listen':'','port':port,'protocol':'vless','tag':itag,
              'settings':{'clients':[],'decryption':'none'},
              'streamSettings':{'network':'tcp','security':'tls','tcpSettings':{'header':{'type':'none'}},
-                               'tlsSettings':{'serverName':domain,'certificates':[{'certificateFile':cert,'keyFile':key}]}},
+                               'tlsSettings':{'serverName':domain,'minVersion':'1.2','maxVersion':'1.3',
+                                              'cipherSuites':'','rejectUnknownSni':False,'disableSystemRoot':False,
+                                              'enableSessionResumption':False,'alpn':['h2','http/1.1'],
+                                              'settings':{'fingerprint':'chrome'},
+                                              'certificates':[{'certificateFile':cert,'keyFile':key,
+                                                               'ocspStapling':0,'oneTimeLoading':False,
+                                                               'usage':'encipherment','buildChain':False}]}},
              'sniffing':{'enabled':False}}
     outbound={'tag':otag,'protocol':'socks','settings':{'servers':[{'address':'127.0.0.1','port':socks}]}}
     rule={'type':'field','inboundTag':[itag],'outboundTag':otag}

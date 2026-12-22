@@ -30,6 +30,20 @@ class Tests(unittest.TestCase):
     def add(self, codes=('US',)):
         with patch.dict(ns, {'check_cert':lambda p:('/cert','/key')}), patch.object(builtins,'input',return_value='YES'):
             ns['add_countries'](self.panel,self.root,self.state,self.path,list(codes),self.nodes)
+    def test_new_inbound_tls_matches_panel_settings_and_uses_real_file_paths(self):
+        inbound,_,_=ns['build']('US','United States','',9082,20000,'panel.example','/panel/fullchain.pem','/panel/private.key')
+        self.assertEqual(inbound['protocol'],'vless')
+        self.assertEqual(inbound['settings']['clients'],[])
+        stream=inbound['streamSettings'];self.assertEqual((stream['network'],stream['security']),('tcp','tls'))
+        tls=stream['tlsSettings'];self.assertEqual(tls['serverName'],'panel.example')
+        self.assertEqual((tls['minVersion'],tls['maxVersion']),('1.2','1.3'))
+        self.assertEqual(tls['cipherSuites'],'');self.assertEqual(tls['alpn'],['h2','http/1.1'])
+        self.assertEqual(tls['settings']['fingerprint'],'chrome')
+        for key in ('rejectUnknownSni','disableSystemRoot','enableSessionResumption'):
+            self.assertIs(tls[key],False)
+        self.assertNotIn('curvePreferences',tls)
+        self.assertEqual(tls['certificates'],[{'certificateFile':'/panel/fullchain.pem','keyFile':'/panel/private.key',
+                                               'ocspStapling':0,'oneTimeLoading':False,'usage':'encipherment','buildChain':False}])
     def test_add_two_and_delete_one_preserves_other_settings(self):
         self.add(('US','SG'))
         self.assertEqual(len(self.panel.items),2)

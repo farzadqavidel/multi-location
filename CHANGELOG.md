@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — TLS settings for new panel inbounds
+
+- Set panel hostname as SNI, TLS 1.2–1.3, Chrome fingerprint and h2/http/1.1 ALPN, with panel certificate/key file paths.
+- Keep cipher suites automatic and the reject-unknown-SNI, disable-system-root and session-resumption options disabled. Existing inbounds are unchanged.
+
 ## Unreleased — safer partial country deletion
 
 - Report and skip selected countries with missing or changed managed objects; allow explicitly confirmed deletion of other safe selections.

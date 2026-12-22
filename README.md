@@ -95,7 +95,12 @@ On the **same host**, with a compatible 3x-ui panel (API verified against 3.12.0
    countries are previewed for confirmation; if all selected countries are already managed,
    no panel changes are made. Incomplete state, missing tracked objects or unmanaged tag
    conflicts stop the batch for manual review rather than overwriting them. It creates an empty VLESS/TCP/TLS inbound named with
-   flag and country, a local SOCKS outbound and a matching inbound-tag route.
+   flag and country, a local SOCKS outbound and a matching inbound-tag route. New inbounds
+   use the panel hostname as SNI, TLS 1.2–1.3, Chrome uTLS fingerprint, h2 and HTTP/1.1
+   ALPN, and the panel's certificate/key file paths. Cipher suites remain automatic; the
+   reject-unknown-SNI, disable-system-root and session-resumption switches are off. Existing
+   inbounds are not modified. Certificate renewal must keep these paths valid, and Xray must
+   be able to read them.
    **No clients are created**; add clients through 3x-ui before attempting to
    connect. Open the chosen TCP inbound ports in the firewall if necessary.
 5. The delete menu removes only objects tracked by this manager. If a selected country
