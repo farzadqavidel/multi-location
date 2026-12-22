@@ -1665,21 +1665,40 @@ def del_countries(panel, root, state, path, codes):
     if not codes: return
     ins=panel.inbounds(); config,testurl=panel.template()
     byid={x.get('id'):x for x in ins}
-    for c in codes:
+    eligible=[]; blocked=[]
+    for c in dict.fromkeys(codes):
         rec=state['countries'][c]; inbound=byid.get(rec['id'])
-        if inbound is None or inbound.get('tag')!=rec['inboundTag']: raise PanelError(c+': managed inbound is missing or changed; refusing deletion')
-        settings=obj(inbound.get('settings') or {})
-        if not isinstance(settings,dict) or settings.get('clients') or inbound.get('clientStats'): raise PanelError(c+': inbound contains clients or invalid settings; refusing deletion')
-        expected=[r for r in config['routing']['rules'] if r.get('inboundTag')==[rec['inboundTag']] and r.get('outboundTag')==rec['outboundTag']]
-        if len(expected)!=1: raise PanelError(c+': managed route missing or modified; refusing deletion')
-        if any(rec['outboundTag']==r.get('outboundTag') and r not in expected for r in config['routing']['rules']): raise PanelError(c+': outbound used by another route')
-        if len([o for o in config['outbounds'] if o.get('tag')==rec['outboundTag']])!=1: raise PanelError(c+': outbound missing or ambiguous')
-        def countref(value, tag):
-            if isinstance(value, dict): return sum(countref(v,tag) for v in value.values())
-            if isinstance(value, list): return sum(countref(v,tag) for v in value)
-            return int(isinstance(value,str) and value==tag)
-        if countref(config,rec['outboundTag'])!=2 or countref(config,rec['inboundTag'])!=1:
-            raise PanelError(c+': managed tags have additional references')
+        issue=None
+        if inbound is None:
+            matches=[i for i in ins if i.get('tag')==rec['inboundTag']]
+            issue='recorded inbound ID {} is absent'.format(rec['id'])
+            if matches: issue+='; matching tag exists under different ID(s): '+', '.join(str(i.get('id')) for i in matches)
+        elif inbound.get('tag')!=rec['inboundTag']:
+            issue='recorded inbound ID {} has a different tag'.format(rec['id'])
+        else:
+            settings=obj(inbound.get('settings') or {})
+            if not isinstance(settings,dict) or settings.get('clients') or inbound.get('clientStats'):
+                issue='inbound contains clients or invalid settings'
+            expected=[r for r in config['routing']['rules'] if r.get('inboundTag')==[rec['inboundTag']] and r.get('outboundTag')==rec['outboundTag']]
+            if issue is None and len(expected)!=1: issue='managed route missing or modified'
+            if issue is None and any(rec['outboundTag']==r.get('outboundTag') and r not in expected for r in config['routing']['rules']): issue='outbound used by another route'
+            if issue is None and len([o for o in config['outbounds'] if o.get('tag')==rec['outboundTag']])!=1: issue='outbound missing or ambiguous'
+            def countref(value, tag):
+                if isinstance(value, dict): return sum(countref(v,tag) for v in value.values())
+                if isinstance(value, list): return sum(countref(v,tag) for v in value)
+                return int(isinstance(value,str) and value==tag)
+            if issue is None and (countref(config,rec['outboundTag'])!=2 or countref(config,rec['inboundTag'])!=1):
+                issue='managed tags have additional references'
+        if issue: blocked.append((c,issue))
+        else: eligible.append(c)
+    if blocked:
+        print('  '+color('1;33','[!]')+' These countries cannot be safely deleted and will be skipped:')
+        for c,issue in blocked: print('      '+c+': '+issue)
+        print('  [i] Their panel objects and saved state remain unchanged; inspect the panel and backups.')
+    if not eligible:
+        print('  [i] No selected countries can be safely deleted; no changes made.')
+        return
+    codes=eligible
     header('CONFIRM DELETE')
     print('  Delete inbound, outbound and routing: ' + ', '.join(codes))
     if clean_input(input('  Type DELETE to confirm: ')) != 'DELETE': print('  Operation cancelled.'); return

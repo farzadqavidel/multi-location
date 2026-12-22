@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — safer partial country deletion
+
+- Report and skip selected countries with missing or changed managed objects; allow explicitly confirmed deletion of other safe selections.
+- Keep skipped state and objects unchanged and never delete inbounds containing clients.
+
 ## Unreleased — skip existing 3x-ui countries
 
 - Adding countries skips complete, verified managed entries and previews only new countries.

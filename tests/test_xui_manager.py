@@ -104,8 +104,41 @@ class Tests(unittest.TestCase):
         self.assertEqual([item['tag'] for item in self.panel.items],['node-app-in-US','node-app-in-SG'])
     def test_does_not_delete_inbound_with_clients(self):
         self.add(); self.panel.items[0]['settings']['clients']=[{'id':'test'}]
-        with self.assertRaises(ns['PanelError']): ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
+        with redirect_stdout(io.StringIO()) as out:
+            ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
+        self.assertIn('contains clients',out.getvalue())
         self.assertEqual(len(self.panel.items),1)
+    def test_delete_skips_missing_and_deletes_valid_after_confirmation(self):
+        self.add(('US','SG')); missing=self.state['countries']['US']['id']
+        self.panel.items=[i for i in self.panel.items if i['id']!=missing]
+        old_us=copy.deepcopy(self.state['countries']['US'])
+        with patch.object(builtins,'input',return_value='DELETE'), redirect_stdout(io.StringIO()) as out:
+            ns['del_countries'](self.panel,self.root,self.state,self.path,['US','SG'])
+        self.assertIn('US: recorded inbound ID',out.getvalue())
+        self.assertIn('Delete inbound, outbound and routing: SG',out.getvalue())
+        self.assertEqual(self.state['countries']['US'],old_us)
+        self.assertNotIn('SG',self.state['countries'])
+        self.assertIn('node-app-US',[x['tag'] for x in self.panel.cfg['outbounds']])
+    def test_delete_reassigned_id_is_never_deleted(self):
+        self.add(('US','SG')); rec=self.state['countries']['US'];self.panel.items[0]['tag']='unrelated'
+        before=copy.deepcopy(self.panel.items[0])
+        with patch.object(builtins,'input',return_value='DELETE'), redirect_stdout(io.StringIO()) as out:
+            ns['del_countries'](self.panel,self.root,self.state,self.path,['US','SG'])
+        self.assertIn('different tag',out.getvalue())
+        self.assertEqual(self.panel.items[0],before); self.assertIn('US',self.state['countries'])
+    def test_delete_missing_id_with_matching_tag_reports_alternate_not_deletes_it(self):
+        self.add(('US',));self.panel.items[0]['id']=999
+        before=copy.deepcopy((self.panel.items,self.panel.cfg,self.state))
+        with patch.object(builtins,'input',side_effect=AssertionError('No confirmation')), redirect_stdout(io.StringIO()) as out:
+            ns['del_countries'](self.panel,self.root,self.state,self.path,['US'])
+        self.assertIn('different ID(s): 999',out.getvalue())
+        self.assertEqual((self.panel.items,self.panel.cfg,self.state),before)
+    def test_delete_mixed_cancel_does_not_change_anything(self):
+        self.add(('US','SG')); self.panel.items.pop(0)
+        before=copy.deepcopy((self.panel.items,self.panel.cfg,self.state))
+        with patch.object(builtins,'input',return_value='NO'), redirect_stdout(io.StringIO()):
+            ns['del_countries'](self.panel,self.root,self.state,self.path,['US','SG'])
+        self.assertEqual((self.panel.items,self.panel.cfg,self.state),before)
     def test_refuses_colliding_tag(self):
         self.panel.cfg['outbounds'].append({'tag':'node-app-US'})
         with self.assertRaises(ns['PanelError']): self.add()

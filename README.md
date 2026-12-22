@@ -98,8 +98,10 @@ On the **same host**, with a compatible 3x-ui panel (API verified against 3.12.0
    flag and country, a local SOCKS outbound and a matching inbound-tag route.
    **No clients are created**; add clients through 3x-ui before attempting to
    connect. Open the chosen TCP inbound ports in the firewall if necessary.
-5. The delete menu removes only objects tracked by this manager; it refuses to
-   delete inbounds containing clients or references modified elsewhere.
+5. The delete menu removes only objects tracked by this manager. If a selected country
+   has a missing or changed inbound, clients, or conflicting references, it is reported and
+   skipped; other eligible countries are listed for explicit confirmation. Skipped records
+   and objects remain unchanged for manual review. No client-bearing inbound is deleted.
 
 The 3x-ui menu can be opened in multiple sessions, while add/delete operations
 use a separate lock to prevent simultaneous panel changes. If another operation
