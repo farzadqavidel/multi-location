@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-# Fake `pgrep -f PATTERN`
-SIM=${SIM_DIR:?}
-pat=""
-for a in "$@"; do [ "${a#-}" = "$a" ] && pat=$a; done
-[ -f "$SIM/run/$pat" ] && { echo 4242; exit 0; }
-exit 1

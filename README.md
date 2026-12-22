@@ -20,7 +20,6 @@ every connection.
 | Panel | option 9 = PasarGuard API (login, core upload, hosts, xray restart) | option 9 = **Fixed Exit IP Manager** (pin / re-pin / inspect) |
 | Auto-heal | restarted the instance, accepting whatever IP came | checks the pin first; may re-pin after a failed probe or relay check |
 | SOCKS | `0.0.0.0` | `127.0.0.1` by default (`SOCKS_BIND`); IPv6 disabled in the client |
-| Tests | none | 54 unit tests + 25 simulated end-to-end assertions (`tests/`) |
 
 ### Why the IP used to change
 
@@ -297,29 +296,15 @@ relay outage at the cost of a slightly less predictable IP, choose `pool` with 2
   `iptables`/`ufw` to that one IP — the SOCKS port accepts arbitrary credentials by design, so an
   open port is an open proxy.
 - `ClientUseIPv6 0` is written into every instance so IPv6 cannot escape the tunnel.
-- Old V4.5 data (`pasargad_panel.conf`, core/host JSON dumps) is deleted by
-  `purge_legacy_panel_files` on install/uninstall. Anything V4.5 created **inside the panel**
-  (inbounds, outbounds, routing rules, hosts) must be deleted in the panel UI — the engine no
-  longer talks to any panel.
+- The optional 3x-ui manager can change panel configuration. Review its confirmation screen
+  and keep panel backups; legacy objects not tracked by the manager require separate review.
 
 ---
 
-## Tests
-
-No root, no Tor, no network needed:
-
-```bash
-bash tests/run-tests.sh      # 54 unit assertions (torrc, pool, risk, score, state, CLI)
-bash tests/sim-e2e.sh        # 25 end-to-end assertions with a simulated tor/curl/sudo
-```
-
-`tests/sim/bin` contains fake `tor`, `curl`, `sudo`, `pgrep` and `pkill`; the simulation models
-“new circuit = new exit” so the whole pin → verify → relay-dies → re-pin chain is exercised.
-
 ### Wiring the nodes into 3x-ui / Xray by hand
 
-The engine does not touch any panel, so the last step is manual — and it is the step where the
-address and the port get mixed up. `--xui` prints exactly what to paste:
+As an alternative to the optional 3x-ui API manager, `--xui` prints example manual wiring
+for Xray. Verify the actual inbound tags before applying any routing rules:
 
 ```bash
 sudo node-app --xui
@@ -415,4 +400,24 @@ Tron (TRC20): `TX1eFkxRNrjJabHpCJLQJuaWoXHmAgitcX`
 
 ## License
 
-MIT
+MIT License
+
+Copyright (c) 2026 petrovveaceslav43-pixel
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

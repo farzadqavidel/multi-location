@@ -1,9 +1,0 @@
-#!/usr/bin/env bash
-# Fake `pkill [-9] -f PATTERN`
-SIM=${SIM_DIR:?}
-pat=""
-for a in "$@"; do [ "${a#-}" = "$a" ] && pat=$a; done
-rm -f "$SIM/run/$pat"
-port=$(sed -n 's/.*_\([0-9]\{4\}\)\.conf/\1/p' <<< "$pat")
-[ -n "$port" ] && rm -f "$SIM/ports/$port.exitline" "$SIM/ports/$port.ip" "$SIM/ports/$port.counter"
-exit 0
