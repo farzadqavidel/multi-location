@@ -19,6 +19,26 @@ DATA_DIR="/var/lib/tor/t_sin_nodes"
 XUI_CONF="$BASE_DIR/xui_panel.conf"
 XUI_COOKIE="$BASE_DIR/xui_cookies.txt"
 
+# ===== WHERE THE ENGINE LIVES =====
+# The engine is always THIS file: the copy you pull/update (e.g. /opt/multi-location/bash.sh).
+# /usr/local/bin/tor-automate is only a symlink to it and the cron job runs the same path,
+# so "git pull" + re-running this file is enough - nothing is copied elsewhere.
+SELF_LINK="/usr/local/bin/tor-automate"
+CRON_HEAL="/etc/cron.d/tor_automate_heal"
+UPDATE_URL="https://raw.githubusercontent.com/farzadqavidel/multi-location/main/bash.sh"
+SCRIPT_PATH=""
+
+resolve_script_path() {
+    local src="${BASH_SOURCE[0]:-$0}"
+    if [ -z "$src" ] || [ ! -f "$src" ]; then
+        SCRIPT_PATH="$SELF_LINK"      # executed from a pipe (curl | bash)
+        return
+    fi
+    src=$(readlink -f "$src" 2>/dev/null || echo "$src")
+    SCRIPT_PATH="$src"
+}
+resolve_script_path
+
 # Format: "CountryCode : CountryName : TorPort"
 declare -A NODES=(
     [01]="DE:Germany:9080" [02]="TR:Turkey:9081" [03]="US:United States:9082"
@@ -503,6 +523,44 @@ pin_menu() {
 
 # ================= CORE MENUS =================
 
+# Point the launcher and the cron job at the file that is actually being updated.
+link_self_runtime() {
+    check_root
+
+    # running from a pipe: materialise a real file first
+    if [ "$SCRIPT_PATH" == "$SELF_LINK" ] && [ ! -f "$SELF_LINK" ]; then
+        echo -e "${YELLOW}[*] Downloading engine to $SELF_LINK ...${NC}"
+        if ! curl -fsSL "$UPDATE_URL" -o "$SELF_LINK"; then
+            echo -e "${RED}[!] Download failed; no launcher was created.${NC}"
+            return 1
+        fi
+        chmod 755 "$SELF_LINK"
+        SCRIPT_PATH="$SELF_LINK"
+    fi
+
+    chmod +x "$SCRIPT_PATH" 2>/dev/null || true
+
+    if [ "$SCRIPT_PATH" != "$SELF_LINK" ]; then
+        ln -sfn "$SCRIPT_PATH" "$SELF_LINK"
+        echo -e "${GREEN}[+] Launcher: ${WHITE}$SELF_LINK${NC} -> ${WHITE}$SCRIPT_PATH${NC}"
+    else
+        echo -e "${GREEN}[+] Launcher: ${WHITE}$SELF_LINK${NC} (engine itself)${NC}"
+    fi
+
+    case "$SCRIPT_PATH" in
+        *" "*) echo -e "${YELLOW}[!] The path contains spaces; cron may fail. Use a space-free path.${NC}" ;;
+    esac
+
+    cat > "$CRON_HEAL" <<EOF
+*/30 * * * * root $SCRIPT_PATH --auto-heal > /dev/null 2>&1
+EOF
+    chmod 644 "$CRON_HEAL"
+    systemctl enable cron  >/dev/null 2>&1 || true
+    systemctl restart cron >/dev/null 2>&1 || true
+    echo -e "${GREEN}[+] Auto-heal cron: ${WHITE}$SCRIPT_PATH --auto-heal${NC}"
+    return 0
+}
+
 install_engine() {
     check_root
     draw_header
@@ -516,13 +574,10 @@ install_engine() {
     mkdir -p "$DATA_DIR"
     chown -R debian-tor:debian-tor "$DATA_DIR" 2>/dev/null || true
     
-    cp "$0" /usr/local/bin/tor-automate
-    chmod +x /usr/local/bin/tor-automate
-    echo "*/30 * * * * root /usr/local/bin/tor-automate --auto-heal > /dev/null 2>&1" > /etc/cron.d/tor_automate_heal
-    chmod 644 /etc/cron.d/tor_automate_heal
-    systemctl restart cron 2>/dev/null || true
+    link_self_runtime
     
     echo -e "${GREEN}[+] Engine & Core Tools Installed Successfully! Background Auto-Heal is Active.${NC}"
+    echo -e "${GREEN}[+] Engine file: ${WHITE}$SCRIPT_PATH${NC}"
     sleep 3
 }
 
@@ -538,8 +593,9 @@ uninstall_engine() {
     apt-get autoremove -y
     rm -rf /etc/tor/t_sin_nodes
     rm -rf /var/lib/tor/t_sin_nodes
-    rm -f /etc/cron.d/tor_automate_heal
-    rm -f /usr/local/bin/tor-automate
+    rm -f "$CRON_HEAL"
+    # remove the launcher only; the engine file you run/update stays untouched
+    [ -e "$SELF_LINK" ] && rm -f "$SELF_LINK"
     echo -e "${GREEN}[+] Uninstallation complete.${NC}"
     exit 0
 }
