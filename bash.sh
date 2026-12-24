@@ -28,7 +28,9 @@
 #   - Har node dige IP-e "shansi" nemigirad: yek relay-e Tor-e movaf-egh entekhab,
 #     test, va ba fingerprint PIN mishavad (ExitNodes $FP + StrictNodes 1) ta IP sabet bemoonad.
 #   - Entekhab-e relay ba "quality score" ast: risk (stopforumspam / DNSBL) + flags-e Tor
-#     (Fast/Stable, BadExit) + consensus weight + uptime + latency-e vaghe'i.
+#     (Fast/Stable, BadExit) + consensus weight + bandwidth + first_seen + latency/throughput.
+#   - Discovery yeksan-e isolated Tor ast; probes-e sabok rooye hamin Tor reuse mishavad
+#     va deep-test faghat baraye finalist-ha-ye mahduad ejra mishavad.
 #   - Auto-heal dige kur-kurane restart nemikonad; aval state-e pin ra check mikonad.
 
 # ================= COLORS =================
@@ -41,6 +43,16 @@ CYAN='\033[1;36m'
 WHITE='\033[1;37m'
 NC='\033[0m'
 
+# ================= UNIFIED UI (matches main menu) =================
+# Every screen uses these helpers so styling stays consistent with the main
+# menu: MAGENTA box header (draw_header), CYAN [n] » choices, BLUE separators.
+UI_SEP='──────────────────────────────────────────────────────────────────────'
+ui_sep()   { echo -e "${BLUE}${UI_SEP}${NC}"; }
+ui_title() { echo -e "${CYAN}» $*${NC}"; }
+ui_choice(){ local n=$1; shift; printf "  ${CYAN}[%s]${NC} ${WHITE}»${NC} %s\n" "$n" "$*"; }
+ui_status(){ printf "   ${WHITE}%s:${NC} ${CYAN}%s${NC}\n" "$1" "$2"; }
+ui_note()  { echo -e "${YELLOW}$*${NC}"; }
+ui_prompt(){ printf "${WHITE}%s${NC} " "$*"; }
 # ================= PATHS =================
 # ghabele taghir ba env baraye test-ha (TA_*):
 BASE_DIR="${TA_BASE_DIR:-/etc/tor/t_sin_nodes}"
@@ -54,9 +66,10 @@ SETTINGS_FILE="${TA_SETTINGS_FILE:-$BASE_DIR/settings.conf}"
 # server-e digar ast, inja IP-e an server ra bezarid va firewall ra mahdud konid.
 SOCKS_BIND="${SOCKS_BIND:-127.0.0.1}"
 PIN_MODE="${PIN_MODE:-fixed}"          # fixed = yek relay-e sabet | pool = chand relay
-PIN_POOL_SIZE="${PIN_POOL_SIZE:-1}"    # dar mode-e fixed = 1, dar mode-e pool = 2..3
-SPEED_SEARCH_CANDIDATES="${SPEED_SEARCH_CANDIDATES:-3}"  # Max eligible exits to benchmark (1..6)
-PROBE_SAMPLES="${PROBE_SAMPLES:-12}"   # chand exit baraye emtehan sample beshavad
+PIN_POOL_SIZE="${PIN_POOL_SIZE:-1}"    # dar mode-e fixed = 1, dar mode-e pool = 2..4
+SPEED_SEARCH_CANDIDATES="${SPEED_SEARCH_CANDIDATES:-2}"  # Deep-test finalists (1..6; small fallback window)
+PROBE_SAMPLES="${PROBE_SAMPLES:-12}"   # Initial eligible exits to sample
+LIGHTWEIGHT_PROBES="${LIGHTWEIGHT_PROBES:-5}" # Probes on one reused Tor before deep tests
 RISK_MAX="${RISK_MAX:-50}"             # had-e ghabool-e risk (0..100, kamtar = behtar)
 CANDIDATES="${CANDIDATES:-40}"         # chand relay az Onionoo barresi beshavad
 MAX_CIRCUIT_DIRTINESS="${MAX_CIRCUIT_DIRTINESS:-43200}"
@@ -132,6 +145,15 @@ load_settings() {
     [ -f "$SETTINGS_FILE" ] || return 0
     # shellcheck disable=SC1090
     source "$SETTINGS_FILE" 2>/dev/null || true
+    [[ "$PIN_POOL_SIZE" =~ ^[0-9]+$ ]] || PIN_POOL_SIZE=1
+    [ "$PIN_POOL_SIZE" -gt 4 ] && PIN_POOL_SIZE=4
+    [[ "$RISK_MAX" =~ ^[0-9]+$ ]] || RISK_MAX=50
+    [ "$RISK_MAX" -gt 100 ] && RISK_MAX=100
+    [[ "$PROBE_SAMPLES" =~ ^[1-9][0-9]*$ ]] || PROBE_SAMPLES=12
+    [[ "$CANDIDATES" =~ ^[1-9][0-9]*$ ]] || CANDIDATES=40
+    [ "$CANDIDATES" -gt 200 ] && CANDIDATES=200
+    [[ "$SPEED_SEARCH_CANDIDATES" =~ ^[1-6]$ ]] || SPEED_SEARCH_CANDIDATES=2
+    [[ "$LIGHTWEIGHT_PROBES" =~ ^[1-9][0-9]*$ ]] || LIGHTWEIGHT_PROBES=5
     [ "$PIN_MODE" = "pool" ] && [ "$PIN_POOL_SIZE" -lt 2 ] && PIN_POOL_SIZE=2
     [ "$PIN_MODE" = "fixed" ] && PIN_POOL_SIZE=1
     return 0
@@ -145,6 +167,9 @@ save_settings() {
         echo "PIN_POOL_SIZE=$PIN_POOL_SIZE"
         echo "RISK_MAX=$RISK_MAX"
         echo "PROBE_SAMPLES=$PROBE_SAMPLES"
+        echo "CANDIDATES=$CANDIDATES"
+        echo "SPEED_SEARCH_CANDIDATES=$SPEED_SEARCH_CANDIDATES"
+        echo "LIGHTWEIGHT_PROBES=$LIGHTWEIGHT_PROBES"
         echo "MAX_CIRCUIT_DIRTINESS=$MAX_CIRCUIT_DIRTINESS"
     } > "$SETTINGS_FILE"
     chmod 600 "$SETTINGS_FILE"
@@ -155,42 +180,68 @@ save_settings() {
 pool_fetch() {
     local code=${1^^}
     local cache="$CACHE_DIR/pool_${code}.json" stamp="$CACHE_DIR/pool_${code}.stamp"
+    local cache_version=3 stamp_value='' stamp_ts=0 age=0
     mkdir -p "$CACHE_DIR"
     if [ -s "$cache" ] && [ -f "$stamp" ]; then
-        local age=$(( $(date +%s) - $(cat "$stamp" 2>/dev/null || echo 0) ))
-        if [ "$age" -lt "$POOL_TTL" ]; then echo "$cache"; return 0; fi
+        stamp_value=$(cat "$stamp" 2>/dev/null)
+        stamp_ts=${stamp_value##* }
+        [[ "$stamp_ts" =~ ^[0-9]+$ ]] || stamp_ts=0
+        age=$(( $(date +%s) - stamp_ts ))
+        # Versioned stamps prevent an old, unfiltered pool from being used.
+        if [ "${stamp_value%% *}" = "$cache_version" ] && [ "$age" -lt "$POOL_TTL" ]; then
+            echo "$cache"; return 0
+        fi
     fi
-    local url="${ONIONOO}?type=relay&country=${code,,}&running=true&flag=Exit"
-    url="${url}&fields=nickname,fingerprint,or_addresses,exit_addresses,flags,consensus_weight,last_restarted"
-    if curl -fsS --max-time 40 "$url" -o "$cache.tmp" 2>/dev/null && jq -e '.relays' "$cache.tmp" > /dev/null 2>&1; then
+    local url="${ONIONOO}?type=relay&country=${code,,}&running=true&flag=Exit&order=-consensus_weight"
+    url="${url}&fields=nickname,fingerprint,or_addresses,exit_addresses,flags,running,consensus_weight,first_seen,last_restarted,observed_bandwidth,advertised_bandwidth,bandwidth_rate"
+    if curl -fsS --max-time 40 "$url" -o "$cache.tmp" 2>/dev/null && jq -e '.relays | type == "array"' "$cache.tmp" > /dev/null 2>&1; then
         mv "$cache.tmp" "$cache"
-        date +%s > "$stamp"
+        printf '%s %s\n' "$cache_version" "$(date +%s)" > "$stamp"
         echo "$cache"
         return 0
     fi
     rm -f "$cache.tmp"
-    # age cache-e ghadimi vojood darad, hamoon ra estefade kon
-    [ -s "$cache" ] && { warn "Onionoo javab nadad; cache-e ghadimi estefade shod."; echo "$cache"; return 0; }
+    # Only a cache written by this version is safe for the quality pipeline.
+    if [ -s "$cache" ] && [ "${stamp_value%% *}" = "$cache_version" ]; then
+        warn "Onionoo javab nadad; cache-e ghadimi estefade shod."
+        echo "$cache"; return 0
+    fi
     return 1
 }
 
-# Radif-haye pool: score-e Tor (bedoone risk) + etela'at-e relay, TSV.
-# sotoon-ha: fingerprint nickname exit_ip cw uptime_h flags
+# Eligible pool rows, sorted by consensus weight; TSV columns:
+# fingerprint nickname exit_ip cw uptime_h flags bandwidth_kbps first_seen_age_h
 pool_rows() {
     local file=$1
     jq -r '
         def ip4:
-            ((.exit_addresses // []) | map(select(test("^[0-9.]+$"))) | .[0])
-            // (((.or_addresses // []) | .[0]) // "" | sub(":[0-9]+$"; ""))
+            ((.exit_addresses // []) | map(select(type == "string") | select(test("^[0-9.]+$"))) | .[0])
+            // (((.or_addresses // []) | map(select(type == "string")) | .[0]) // "" | sub(":[0-9]+$"; ""))
             // "";
         def uptime_h:
-            # Onionoo: "YYYY-MM-DD HH:MM:SS" (na ISO) -> bayad tabdil shavad
             (try ((now - ((.last_restarted | sub(" "; "T")) + "Z" | fromdateiso8601)) / 3600 | floor) catch 0);
-        .relays[]
-        | select((.flags // []) | index("BadExit") | not)
-        | select((.flags // []) | index("Running"))
-        | [ .fingerprint, .nickname, (. | ip4), (.consensus_weight // 0 | tostring), (. | uptime_h | tostring),
-            ((.flags // []) | join(",")) ]
+        def age_h:
+            (try ((now - ((.first_seen | sub(" "; "T")) + "Z" | fromdateiso8601)) / 3600 | floor) catch 0);
+        def bandwidth_kbps:
+            # Onionoo details reports bytes/sec at the relay top level.
+            # Keep a nested-object fallback for older cached/test documents.
+            if .observed_bandwidth != null then (.observed_bandwidth / 1024 | floor)
+            elif .advertised_bandwidth != null then (.advertised_bandwidth / 1024 | floor)
+            elif .bandwidth_rate != null then (.bandwidth_rate / 1024 | floor)
+            else (.bandwidth.observed // .bandwidth.total // .bandwidth.self // 0)
+            end;
+        .relays
+        | map(
+            select(.running == true or (.running == null and ((.flags // []) | index("Running") != null)))
+            | select((.flags // []) | index("BadExit") == null)
+            | select((.flags // []) | index("Fast") != null)
+            | select((.flags // []) | index("Stable") != null)
+          )
+        | sort_by(.consensus_weight // 0) | reverse
+        | .[]
+        | [ .fingerprint, .nickname, (. | ip4), (.consensus_weight // 0 | tostring),
+            (. | uptime_h | tostring), ((.flags // []) | join(",")),
+            (. | bandwidth_kbps | tostring), (. | age_h | tostring) ]
         | @tsv
     ' "$file" 2>/dev/null
 }
@@ -200,6 +251,10 @@ relay_fp_for_ip() {
     local file=$1 want=$2
     jq -r --arg ip "$want" '
         .relays[]
+        | select(.running == true or (.running == null and ((.flags // []) | index("Running") != null)))
+        | select((.flags // []) | index("BadExit") == null)
+        | select((.flags // []) | index("Fast") != null)
+        | select((.flags // []) | index("Stable") != null)
         | select(((.exit_addresses // []) | index($ip)) or (((.or_addresses // []) | join(" ")) | contains($ip + ":")))
         | .fingerprint' "$file" 2>/dev/null | head -n 1
 }
@@ -264,15 +319,35 @@ risk_of_ip() {
     echo "$risk"
 }
 
-# score: 0..~140 (bishtar = behtar). risk + latency + cw + uptime.
+# score: bishtar = behtar. Risk and measured latency dominate; consensus
+# weight, observed bandwidth, first-seen age and measured throughput break ties.
+# Optional arguments keep the original four-argument callers compatible.
 score_exit() {
-    local risk=$1 latency_ms=$2 cw=$3 uptime_h=$4 score
-    score=$(( 70 - risk ))
-    score=$(( score + cw / 8000 ))                  # cw 200k -> +25
-    [ "$score" -gt 130 ] && score=130               # sakht-giri rooye cw
-    [ "$uptime_h" -gt 72 ] && score=$(( score + 10 ))
-    [ "$uptime_h" -gt 720 ] && score=$(( score + 5 ))
-    score=$(( score - latency_ms / 25 ))            # 500ms -> -20
+    local risk=${1:-100} latency_ms=${2:-500} cw=${3:-0} uptime_h=${4:-0}
+    local bandwidth_kbps=${5:-0} age_h=${6:-$uptime_h} throughput_bps=${7:-0}
+    local score stable_h cw_score bw_score stable_score latency_score throughput_score
+    [[ "$risk" =~ ^[0-9]+$ ]] || risk=100
+    [[ "$latency_ms" =~ ^[0-9]+$ ]] || latency_ms=500
+    [[ "$cw" =~ ^[0-9]+$ ]] || cw=0
+    [[ "$uptime_h" =~ ^-?[0-9]+$ ]] || uptime_h=0
+    [[ "$age_h" =~ ^-?[0-9]+$ ]] || age_h=$uptime_h
+    bandwidth_kbps=${bandwidth_kbps%.*}; throughput_bps=${throughput_bps%.*}
+    [[ "$bandwidth_kbps" =~ ^[0-9]+$ ]] || bandwidth_kbps=0
+    [[ "$throughput_bps" =~ ^[0-9]+$ ]] || throughput_bps=0
+    [ "$uptime_h" -lt 0 ] && uptime_h=0
+    [ "$age_h" -lt 0 ] && age_h=0
+    stable_h=$age_h; [ "$uptime_h" -gt "$stable_h" ] && stable_h=$uptime_h
+
+    cw_score=$((cw / 8000)); [ "$cw_score" -gt 25 ] && cw_score=25
+    bw_score=$((bandwidth_kbps / 100)); [ "$bw_score" -gt 20 ] && bw_score=20
+    stable_score=0
+    [ "$stable_h" -gt 24 ] && stable_score=$((stable_score + 5))
+    [ "$stable_h" -gt 72 ] && stable_score=$((stable_score + 5))
+    [ "$stable_h" -gt 720 ] && stable_score=$((stable_score + 5))
+    latency_score=$((latency_ms / 10)); [ "$latency_score" -gt 60 ] && latency_score=60
+    throughput_score=$((throughput_bps / 131072)); [ "$throughput_score" -gt 20 ] && throughput_score=20
+    score=$((70 - risk + cw_score + bw_score + stable_score - latency_score + throughput_score))
+    [ "$score" -gt 160 ] && score=160
     echo "$score"
 }
 
@@ -376,14 +451,37 @@ wait_socks() (
     return 1
 )
 
+# One lightweight route probe: the body identifies the exit and curl reports
+# time to first byte, rather than the time needed to download a response body.
+probe_route_latency() {
+    local port=$1 cred response ip metric ms
+    cred="u${RANDOM}${RANDOM}:p${RANDOM}"
+    response=$(curl -sS --max-time "$PROBE_TIMEOUT" --connect-timeout 10 \
+        --socks5-hostname "127.0.0.1:$port" --proxy-user "$cred" \
+        -w $'\n%{time_starttransfer}' "$IPECHO" 2>/dev/null) || return 1
+    metric=${response##*$'\n'}
+    ip=${response%$'\n'*}
+    ip=$(tr -d '\0\r\n ' <<< "$ip")
+    [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    [[ "$metric" =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
+    ms=$(awk -v x="$metric" 'BEGIN { printf "%.0f", x * 1000 }')
+    [ "$ms" -gt 0 ] || ms=1
+    printf '%s\t%s\n' "$ip" "$ms"
+}
+
 # ================= EXIT SELECTION =================
-# chand exit-e vaghe'i sample mikonad: "ip<TAB>latency"
-sample_exits() {
-    local port=$1 n=${2:-10} i res ip
+# Raw observations are kept separate so the ranker can take a median per exit.
+sample_exit_observations() {
+    local port=$1 n=${2:-10} i
+    [[ "$n" =~ ^[1-9][0-9]*$ ]] || return 1
     for i in $(seq 1 "$n"); do
-        res=$(probe_through "$port" 2>/dev/null) || continue
-        echo "${res% *}"$'\t'"${res#* }"
-    done | awk -F'\t' '!seen[$1]++'
+        probe_route_latency "$port" 2>/dev/null || true
+    done
+}
+
+# chand exit-e vaghe'i sample mikonad: "ip<TAB>latency_ms" (unique IPs)
+sample_exits() {
+    sample_exit_observations "$1" "${2:-10}" | awk -F'\t' '!seen[$1]++'
 }
 
 state_write() {
@@ -410,11 +508,12 @@ state_get() {
 # 1) sample-e exit-ha-ye vaghe'i  2) map kardan IP -> fingerprint
 # 3) risk + score  4) entekhab-e behtarin (ba /24-e motafavet)
 choose_best_exit() {
-    local code=$1 port=$2 n=${3:-$PROBE_SAMPLES} pool ip lat fp table
+    local code=$1 port=$2 n=${3:-$PROBE_SAMPLES} pool ip lat fp table risk_max=${RISK_MAX:-50}
+    [[ "$risk_max" =~ ^[0-9]+$ ]] || risk_max=50
     pool=$(pool_fetch "$code") || { err "Relay pool for $code not found."; return 1; }
 
-    log "Sampling ${n} exits for ${code} ..."
-    table=$(mktemp)
+    log "Sampling ${n} eligible exits for ${code} ..."
+    table=$(mktemp) || return 1
     local samples
     samples=$(sample_exits "$port" "$n")
     if [ -z "$samples" ]; then
@@ -425,36 +524,74 @@ choose_best_exit() {
 
     while IFS=$'\t' read -r ip lat; do
         [ -n "$ip" ] || continue
+        # Only relays from the filtered pool are eligible. In particular, do
+        # not turn an Onionoo geo mismatch into an unverified pin.
         fp=$(relay_fp_for_ip "$pool" "$ip")
-        if [ -z "$fp" ]; then
-            # IP-e khoroji dar list-e keshvar nist (geo-e Onionoo mokhalef) -> search
-            fp=$(curl -fsS --max-time 20 "${ONIONOO}?type=relay&search=${ip}&fields=fingerprint,country" 2>/dev/null \
-                 | jq -r --arg cc "${code,,}" '.relays[] | select((.country // "") == $cc) | .fingerprint' 2>/dev/null | head -n 1)
-        fi
-        [ -n "$fp" ] || continue
-        local meta cw up risk score nick net24
+        [[ "$fp" =~ ^[A-Fa-f0-9]{40}$ ]] || continue
+        local meta cw up bw age risk score nick net24
         meta=$(relay_meta "$pool" "$fp")
-        cw=$(cut -f4 <<< "$meta"); up=$(cut -f5 <<< "$meta"); nick=$(cut -f2 <<< "$meta")
-        cw=${cw:-0}; up=${up:-0}; nick=${nick:-unknown}
+        [ -n "$meta" ] || continue
+        cw=$(cut -f4 <<< "$meta"); up=$(cut -f5 <<< "$meta")
+        nick=$(cut -f2 <<< "$meta"); bw=$(cut -f7 <<< "$meta"); age=$(cut -f8 <<< "$meta")
+        cw=${cw:-0}; up=${up:-0}; bw=${bw:-0}; age=${age:-0}; nick=${nick:-unknown}
         risk=$(risk_of_ip "$ip")
-        score=$(score_exit "$risk" "$lat" "$cw" "$up")
+        [[ "$risk" =~ ^[0-9]+$ ]] || continue
+        [ "$risk" -le "$risk_max" ] || continue
+        score=$(score_exit "$risk" "$lat" "$cw" "$up" "$bw" "$age")
         net24=$(cut -d. -f1-3 <<< "$ip")
         printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
             "$score" "$ip" "$fp" "$risk" "$lat" "$nick" "$cw" "$up" "$net24" >> "$table"
     done <<< "$samples"
 
+    # Sparse countries and pool mode can yield too few unique exits. Add a
+    # bounded number of pool candidates (with an estimated latency) so the
+    # deep-test fallback has something to verify; normal samples do not pay
+    # for extra reputation lookups.
+    local required=${PIN_POOL_SIZE:-1} count avg_lat target max_candidates sample_budget
+    local pool_fp pool_nick pool_ip pool_cw pool_up pool_flags pool_bw pool_age pool_risk pool_score pool_net24
+    [[ "$required" =~ ^[1-4]$ ]] || required=1
+    count=$(wc -l < "$table")
+    target=$((required + 2))
+    sample_budget=${PROBE_SAMPLES:-12}
+    [[ "$sample_budget" =~ ^[1-9][0-9]*$ ]] || sample_budget=12
+    [ "$target" -le "$sample_budget" ] || target=$sample_budget
+    [ "$target" -ge "$required" ] || target=$required
+    max_candidates=${CANDIDATES:-40}
+    [[ "$max_candidates" =~ ^[1-9][0-9]*$ ]] || max_candidates=40
+    [ "$target" -le "$max_candidates" ] || target=$max_candidates
+    if [ "$count" -lt "$target" ]; then
+        avg_lat=$(awk -F'\t' '{sum += $2; n++} END {if (n) printf "%.0f", sum/n; else print 500}' <<< "$samples")
+        [[ "$avg_lat" =~ ^[1-9][0-9]*$ ]] || avg_lat=500
+        while IFS=$'\t' read -r pool_fp pool_nick pool_ip pool_cw pool_up pool_flags pool_bw pool_age; do
+            [ "$count" -ge "$target" ] && break
+            [[ "$pool_fp" =~ ^[A-Fa-f0-9]{40}$ && "$pool_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+            if awk -F'\t' -v fp="$pool_fp" -v ip="$pool_ip" \
+                '$3 == fp || $2 == ip {found=1} END {exit !found}' "$table"; then
+                continue
+            fi
+            pool_risk=$(risk_of_ip "$pool_ip")
+            [[ "$pool_risk" =~ ^[0-9]+$ ]] || continue
+            [ "$pool_risk" -le "$risk_max" ] || continue
+            pool_score=$(score_exit "$pool_risk" "$avg_lat" "$pool_cw" "$pool_up" "$pool_bw" "$pool_age")
+            pool_net24=$(cut -d. -f1-3 <<< "$pool_ip")
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+                "$pool_score" "$pool_ip" "$pool_fp" "$pool_risk" "$avg_lat" "${pool_nick:-unknown}" \
+                "${pool_cw:-0}" "${pool_up:-0}" "$pool_net24" >> "$table"
+            count=$((count + 1))
+        done < <(pool_rows "$pool")
+    fi
+
     if [ ! -s "$table" ]; then
         rm -f "$table"
-        err "No exit could be pinned; no matching fingerprint found."
+        err "No Fast/Stable exit could be mapped to a verified fingerprint."
         return 1
     fi
 
-    # moratab-sazi: score-e bishtar aval; /24-haye tekrari penalty migirand
+    # Higher quality first; duplicate /24s receive a penalty before selection.
     local ranked
-    ranked=$(sort -rn -k1,1 "$table" | awk -F'\t' 'BEGIN { OFS = "\t" }
-        { if (seen[$9]++) $1 = $1 - 15; print }' | sort -rn -k1,1)
+    ranked=$(sort -t $'\t' -k1,1nr -k5,5n "$table" | awk -F'\t' 'BEGIN { OFS = "\t" }
+        { if (seen[$9]++) $1 = $1 - 15; print }' | sort -t $'\t' -k1,1nr -k5,5n)
     rm -f "$table"
-
     echo "$ranked"
 }
 
@@ -462,34 +599,41 @@ choose_best_exit() {
 # motafavet (yek /24-e takrari = noghte-e shekast-e moshtarak).
 # Khoroji: "net24|fingerprint|ip|nickname" dar har khat
 select_pins() {
-    local ranked=$1 size=${2:-1}
-    local -a picked=() nets=() seen=()
-    local score ip fp risk lat nick cw up net24 p dup hit
-    while IFS=$'\t' read -r score ip fp risk lat nick cw up net24; do
-        [ -n "${fp:-}" ] && [ -n "${ip:-}" ] || continue
-        hit=0
-        for p in "${seen[@]:-}"; do [ "$p" = "$fp" ] && { hit=1; break; }; done
-        [ "$hit" -eq 1 ] && continue
-        dup=0
-        for p in "${nets[@]:-}"; do [ "$p" = "$net24" ] && { dup=1; break; }; done
-        [ "$dup" -eq 1 ] && continue
-        picked+=("${net24}|${fp}|${ip}|${nick}"); nets+=("$net24"); seen+=("$fp")
-        [ ${#picked[@]} -ge "$size" ] && break
-    done <<< "$ranked"
+    local ranked=$1 size=${2:-1} pass risk_max=${RISK_MAX:-50}
+    local -a picked=() nets24=() nets16=() seen=()
+    local score ip fp risk lat nick cw up net24 net16 p dup hit
+    [[ "$size" =~ ^[1-4]$ ]] || size=1
+    [[ "$risk_max" =~ ^[0-9]+$ ]] || risk_max=50
 
-    # agar /24-haye motafavet kam bood, ba baghiye por kon
-    if [ ${#picked[@]} -lt "$size" ]; then
+    # Pass 0 prefers different /24 and /16 networks, pass 1 relaxes only /16,
+    # and pass 2 fills a pool without repeating a fingerprint.
+    for pass in 0 1 2; do
+        [ "${#picked[@]}" -ge "$size" ] && break
         while IFS=$'\t' read -r score ip fp risk lat nick cw up net24; do
             [ -n "${fp:-}" ] && [ -n "${ip:-}" ] || continue
+            [[ "$fp" =~ ^[A-Fa-f0-9]{40}$ && "$risk" =~ ^[0-9]+$ ]] || continue
+            [ "$risk" -le "$risk_max" ] || continue
+            [ -n "$net24" ] || net24=$(cut -d. -f1-3 <<< "$ip")
+            net16=$(cut -d. -f1-2 <<< "$ip")
             hit=0
-            for p in "${seen[@]:-}"; do [ "$p" = "$fp" ] && { hit=1; break; }; done
+            for p in "${seen[@]}"; do [ "$p" = "$fp" ] && { hit=1; break; }; done
             [ "$hit" -eq 1 ] && continue
-            picked+=("${net24}|${fp}|${ip}|${nick}"); seen+=("$fp")
-            [ ${#picked[@]} -ge "$size" ] && break
+            dup=0
+            if [ "$pass" -le 1 ]; then
+                for p in "${nets24[@]}"; do [ "$p" = "$net24" ] && { dup=1; break; }; done
+            fi
+            [ "$dup" -eq 1 ] && continue
+            if [ "$pass" -eq 0 ]; then
+                for p in "${nets16[@]}"; do [ "$p" = "$net16" ] && { dup=1; break; }; done
+            fi
+            [ "$dup" -eq 1 ] && continue
+            picked+=("${net24}|${fp}|${ip}|${nick}")
+            nets24+=("$net24"); nets16+=("$net16"); seen+=("$fp")
+            [ "${#picked[@]}" -ge "$size" ] && break
         done <<< "$ranked"
-    fi
+    done
 
-    [ ${#picked[@]} -eq 0 ] && return 1
+    [ "${#picked[@]}" -eq "$size" ] || return 1
     printf '%s\n' "${picked[@]}"
     return 0
 }
@@ -503,6 +647,41 @@ exit_line_for_fps() {
         out+="${out:+,}\$${fp}"
     done
     echo "ExitNodes $out"
+}
+
+# Build a bounded, diversity-aware ExitNodes list for the discovery Tor. This
+# keeps BadExit and non-Fast/Stable relays out of the sampling pool itself.
+discovery_exit_line() {
+    local code=$1 pool rows max fps
+    pool=$(pool_fetch "$code") || return 1
+    rows=$(pool_rows "$pool" | awk -F'\t' 'length($1) == 40 && $1 ~ /^[A-Fa-f0-9]+$/')
+    [ -n "$rows" ] || return 1
+    max=${CANDIDATES:-40}
+    [[ "$max" =~ ^[1-9][0-9]*$ ]] || max=40
+    [ "$max" -gt 200 ] && max=200
+    fps=$(awk -F'\t' -v max="$max" '
+        { fp[NR]=$1; split($3, a, /\./); net24[NR]=a[1] "." a[2] "." a[3]; net16[NR]=a[1] "." a[2] }
+        END {
+            count=0
+            # First prefer distinct /24 and /16 networks.
+            for (i=1; i<=NR && count<max; i++) {
+                if ((net24[i] in selected24) || (net16[i] in selected16)) continue
+                print fp[i]; used[i]=1; selected24[net24[i]]=1; selected16[net16[i]]=1; count++
+            }
+            # Then fill with distinct /24s, relaxing /16 only if necessary.
+            for (i=1; i<=NR && count<max; i++) {
+                if (used[i] || (net24[i] in selected24)) continue
+                print fp[i]; used[i]=1; selected24[net24[i]]=1; count++
+            }
+            # Last resort: fill without repeating a fingerprint.
+            for (i=1; i<=NR && count<max; i++) {
+                if (used[i]) continue
+                print fp[i]; used[i]=1; count++
+            }
+        }
+    ' <<< "$rows" | paste -sd, -)
+    [ -n "$fps" ] || return 1
+    exit_line_for_fps "$fps"
 }
 
 verify_fixed() {
@@ -520,28 +699,35 @@ verify_fixed() {
     [ "$(wc -w <<< "$distinct")" -eq 1 ] && [ "$distinct" = "$expected" ]
 }
 
-# pin_node: tamam-e pipeline (sample -> choose -> pin -> verify -> state)
-pin_node_impl() {
-    local code=$1 name=$2 port=$3 fps ip risk score nick ranked best line chosen
-    local conf datadir
+# pin_node: isolated discovery -> bounded deep tests -> pin -> verify -> state
+pin_node_impl() (
+    local code=$1 name=$2 port=$3 fps ip risk score nick ranked best line chosen best_fp
+    local conf datadir tmp probeport discovery_line
     conf=$(node_conf "$code" "$port"); datadir=$(node_datadir "$code" "$port")
-    mkdir -p "$datadir" "$BASE_DIR"
+    mkdir -p "$datadir" "$BASE_DIR" || return 1
+    tmp=$(mktemp -d) || return 1
+    probeport=$(optimizer_free_port) || { rm -rf "$tmp"; return 1; }
+    trap 'if optimizer_temp_stop "$tmp"; then rm -rf "$tmp"; else warn "Temporary Tor files retained at $tmp"; fi' EXIT
 
-    log "Bootstrapping ${code} - ${name} (port ${port}) ..."
-    write_torrc "$code" "$port" "ExitNodes {${code,,}}" || return 1
-    start_node "$code" "$port" || return 1
-    if ! wait_socks "$port" 120; then
-        err "Tor did not become usable within 120 seconds; check: ${datadir}/notices.log"
+    discovery_line=$(discovery_exit_line "$code") || {
+        err "$code: no eligible Fast/Stable relays for isolated discovery."
         return 1
-    fi
-
-    ranked=$(choose_best_exit "$code" "$port") || return 1
+    }
+    log "Bootstrapping one isolated discovery Tor for ${code} - ${name} ..."
+    optimizer_temp_start "$tmp" "$probeport" "$discovery_line" || {
+        err "$code: isolated Tor bootstrap failed; no live node was changed."
+        return 1
+    }
+    ranked=$(choose_best_exit "$code" "$probeport") || return 1
     [ -z "$ranked" ] && return 1
-    log "$code: benchmarking eligible exits on isolated Tor instances; this may take several minutes."
-    ranked=$(rank_exits_by_speed "$code" "$ranked" "$PIN_POOL_SIZE") || {
+    log "$code: deep-testing only the bounded finalist list..."
+    ranked=$(rank_exits_by_speed "$code" "$ranked" "$PIN_POOL_SIZE" "$probeport") || {
         err "$code: no verified speed-tested exit available; no new pin was applied."
         return 1
     }
+    optimizer_temp_stop "$tmp" || return 1
+    rm -rf "$tmp"
+    trap - EXIT
 
     # print kardan-e jadval-e top-6
     echo -e "    ${WHITE}exit IP           fingerprint   risk  lat    cw       relay${NC}"
@@ -552,14 +738,20 @@ pin_node_impl() {
     best=$(head -n 1 <<< "$chosen")
     ip=${best##*|}          # ip akhar-e sotoon nist; joda-sazi payin
     ip=$(cut -d'|' -f3 <<< "$best")
+    best_fp=$(cut -d'|' -f2 <<< "$best")
     fps=$(cut -d'|' -f2 <<< "$chosen" | paste -sd, -)
     nick=$(cut -d'|' -f4 <<< "$best")
-    risk=$(awk -F'\t' -v ip="$ip" '$2 == ip { print $4; exit }' <<< "$ranked")
-    score=$(awk -F'\t' -v ip="$ip" '$2 == ip { print $1; exit }' <<< "$ranked")
-    risk=${risk:-0}; score=${score:-0}
+    risk=$(awk -F'\t' -v ip="$ip" -v fp="$best_fp" '$2 == ip && $3 == fp { print $4; exit }' <<< "$ranked")
+    score=$(awk -F'\t' -v ip="$ip" -v fp="$best_fp" '$2 == ip && $3 == fp { print $1; exit }' <<< "$ranked")
+    [[ "$risk" =~ ^[0-9]+$ && "$score" =~ ^-?[0-9]+$ ]] || {
+        err "$code: candidate metadata is incomplete; no pin was applied."
+        return 1
+    }
 
+    [[ "$RISK_MAX" =~ ^[0-9]+$ ]] || RISK_MAX=50
     if [ "$risk" -gt "$RISK_MAX" ]; then
-        warn "Best candidate risk=${risk} (limit=${RISK_MAX}); it will be pinned but may not be ideal."
+        err "Best candidate risk=${risk} exceeds limit=${RISK_MAX}; no pin was applied."
+        return 1
     fi
 
     line=$(exit_line_for_fps "$fps")
@@ -582,11 +774,11 @@ pin_node_impl() {
     echo "$ip" > "$(node_ipfile "$code" "$port")" 2>/dev/null || true
     echo "$line" > "$datadir/exit_line.txt" 2>/dev/null || true
     return 0
-}
+)
 
 
-# Re-pinning changes torrc before discovery. Keep the previous config/state
-# and restore it if sampling, startup, verification or state save fails.
+# Discovery is isolated. Keep the previous config/state and restore it if the
+# final startup, verification or state save fails.
 pin_node() {
     local code=$1 name=$2 port=$3 conf state backup rc=0
     conf=$(node_conf "$code" "$port"); state=$(node_state "$code" "$port")
@@ -712,9 +904,10 @@ draw_progress() {
 }
 
 list_locations() {
-    echo -e "${YELLOW}Available Locations:${NC}\n"
-    local C_CYAN='\033[1;36m' C_GREEN='\033[1;32m' C_WHITE='\033[1;37m' NCL='\033[0m'
-    local CIRCLE_ON="${C_GREEN}●${NCL}" CIRCLE_OFF="${C_WHITE}○${NCL}"
+    echo ""
+    ui_title "Available Locations"
+    ui_sep
+    local CIRCLE_ON="${GREEN}●${NC}" CIRCLE_OFF="${WHITE}○${NC}"
     local i; local idx1 idx2 code1 name1 port1 stat1 code2 name2 port2 stat2 col2_str
     for ((i=1; i<=25; i++)); do
         idx1=$(printf "%02d" "$i"); idx2=$(printf "%02d" $((i+25)))
@@ -726,11 +919,12 @@ list_locations() {
             IFS=':' read -r code2 name2 port2 <<< "${NODES[$idx2]}"
             stat2="$CIRCLE_OFF"
             [ -f "$(node_conf "$code2" "$port2")" ] && stat2="$CIRCLE_ON"
-            col2_str=$(printf "${C_CYAN}[%s]${NCL} %b %-16s" "$idx2" "$stat2" "$name2")
+            col2_str=$(printf "${CYAN}[%s]${NC} %b %-16s" "$idx2" "$stat2" "$name2")
         fi
-        printf "  ${C_CYAN}[%s]${NCL} %b %-16s    %b\n" "$idx1" "$stat1" "$name1" "$col2_str"
+        printf "  ${CYAN}[%s]${NC} %b %-16s    %b\n" "$idx1" "$stat1" "$name1" "$col2_str"
     done
-    echo -e "\n  ${RED}00${NC} - ${WHITE}Back to main menu${NC}\n"
+    ui_sep
+    echo -e "  ${RED}[00]${NC} ${WHITE}»${NC} Back to main menu\n"
 }
 
 install_engine() {
@@ -796,7 +990,7 @@ uninstall_engine() {
 add_single_node() {
     check_root
     draw_header
-    echo -e "${CYAN}» Option 4 - Add Location Node${NC}\n"
+    ui_title "Option 4 - Add Location Node"
     list_locations
     read -r -p "Select location index: " loc_idx
     [ "$loc_idx" = "00" ] && return
@@ -851,8 +1045,8 @@ show_deployment_plan() {
         IFS=':' read -r code name port <<< "${NODES[$idx]}"
         if [ -f "$(node_conf "$code" "$port")" ]; then existing+=("$code"); else pending+=("$code"); fi
     done
-    echo "  Existing (skip): ${existing[*]:-none}"
-    echo "  Missing (to add): ${pending[*]:-none}"
+    ui_status "Existing (skip)" "${existing[*]:-none}"
+    ui_status "Missing (to add)" "${pending[*]:-none}"
     if [ "${#pending[@]}" -eq 0 ]; then
         ok "All selected countries already have node configurations; nothing to add."
         return 1
@@ -864,11 +1058,14 @@ show_deployment_plan() {
 bulk_add_nodes() {
     check_root
     draw_header
-    echo -e "${CYAN}» Option 5 - Bulk Add Nodes${NC}\n"
-    echo -e "  ${GREEN}[1]${NC} Deploy All Supported Locations (Full World)"
-    echo -e "  ${GREEN}[2]${NC} Custom Batch Deployment (Comma separated selection)"
-    echo -e "  ${GREEN}[3]${NC} Deploy Main Countries (TR, US, FR, FI, ES, NL, GB, CA, LU, CH)"
-    echo -e "  ${RED}[0]${NC} Go Back\n"
+    ui_title "Option 5 - Bulk Add Nodes"
+    ui_sep
+    ui_choice 1 "Deploy All Supported Locations (Full World)"
+    ui_choice 2 "Custom Batch Deployment (Comma separated selection)"
+    ui_choice 3 "Deploy Main Countries (TR, US, FR, FI, ES, NL, GB, CA, LU, CH)"
+    ui_choice 0 "Go Back"
+    ui_sep
+    echo ""
     local bulk_opt; read -r -p "Select deployment mode [0-3]: " bulk_opt
 
     case "$bulk_opt" in
@@ -878,7 +1075,7 @@ bulk_add_nodes() {
             ;;
         2)
             list_locations
-            echo -e "${YELLOW}Example format: 1, 4, 15, 22 (ya code-e keshvar: DE, NL, US)${NC}"
+            ui_note "Example format: 1, 4, 15, 22 (ya code-e keshvar: DE, NL, US)"
             read -r -p "Enter indices or country codes: " custom_list
             [ -z "$custom_list" ] && return
             local -a wanted=() part p_idx i
@@ -913,13 +1110,14 @@ bulk_add_nodes() {
 }
 
 view_active_nodes() {
-    local idx code name port conf ipf state_ip fps pin_disp ip_disp state_disp
+    local idx code name port conf ipf state_ip fps pin_disp ip_disp state_disp state_color
     while true; do
         draw_header
-        echo -e "${CYAN}» Option 6 - Active Nodes Monitor${NC}\n"
-        echo -e "${BLUE}┌──────┬──────┬──────────────────┬──────────┬──────────┬─────────────────┬───────────────┐${NC}"
-        echo -e "${BLUE}│${WHITE} ID   ${BLUE}│${WHITE} CC   ${BLUE}│${WHITE} Location         ${BLUE}│${WHITE} Tor Port ${BLUE}│${WHITE} Status   ${BLUE}│${WHITE} Live IP         ${BLUE}│${WHITE} Exit (pin)    ${BLUE}│${NC}"
-        echo -e "${BLUE}├──────┼──────┼──────────────────┼──────────┼──────────┼─────────────────┼───────────────┤${NC}"
+        ui_title "Option 6 - Active Nodes Monitor"
+        echo ""
+        ui_sep
+        printf " ${WHITE}%-6s %-4s %-18s %-8s %-8s %-15s %s${NC}\n" "Node" "CC" "Location" "Port" "Status" "Live IP" "Exit (pin)"
+        ui_sep
         local found=0
         for idx in "${ORDER[@]}"; do
             IFS=':' read -r code name port <<< "${NODES[$idx]}"
@@ -934,18 +1132,19 @@ view_active_nodes() {
                 local n; n=$(tr -cd ',' <<< "$fps" | wc -c)
                 pin_disp="pin$((n+1)) $(cut -c1-6 <<< "$fps")"
             else
-                pin_disp="charkheshi"
+                pin_disp="rotating"
             fi
-            state_disp="ONLINE"
-            node_alive "$code" "$port" || state_disp="OFFLINE"
-            printf "${BLUE}│ ${CYAN}%-4s ${BLUE}│ ${WHITE}%-4s ${BLUE}│ ${WHITE}%-16s ${BLUE}│ ${MAGENTA}%-8s ${BLUE}│ ${GREEN}%-8s ${BLUE}│ ${GREEN}%-15s ${BLUE}│ ${YELLOW}%-13s ${BLUE}│${NC}\n" \
+            state_disp="ONLINE"; state_color=$GREEN
+            node_alive "$code" "$port" || { state_disp="OFFLINE"; state_color=$RED; }
+            printf "  ${CYAN}[%s]${NC} ${WHITE}»${NC} ${WHITE}%-4s %-18s${NC} ${MAGENTA}%-8s${NC} ${state_color}%-8s${NC} ${CYAN}%-15s${NC} ${YELLOW}%s${NC}\n" \
                 "$idx" "$code" "$name" "$port" "$state_disp" "$ip_disp" "$pin_disp"
         done
         if [ "$found" -eq 0 ]; then
-            printf "${BLUE}│ ${YELLOW}%-94s ${BLUE}│${NC}\n" "No active nodes found in the system."
+            ui_note "No active nodes found in the system."
         fi
-        echo -e "${BLUE}└──────┴──────┴──────────────────┴──────────┴──────────┴─────────────────┴───────────────┘${NC}\n"
-        echo -e "${MAGENTA}[ Live Monitoring Active ]${NC} refreshes every 3s. Press any key to return."
+        ui_sep
+        echo ""
+        ui_status "Live Monitoring" "Active — refreshes every 3s. Press any key to return."
         local rc=0
         read -t 3 -n 1 -s key; rc=$?
         [ "$rc" -eq 0 ] && break          # kelid zade shod
@@ -971,22 +1170,22 @@ delete_selected_nodes() {
 edit_delete_nodes() {
     local idx code name port
     draw_header
-    echo -e "📌 ${MAGENTA}[ DELETE ACTIVE NODE ]${NC}"
-    echo -e "${BLUE}──────────────────────────────────────────────────────────────────${NC}"
+    ui_title "Option 7 - Edit or Delete Nodes"
+    ui_sep
     local -a active_nodes=()
     for idx in "${ORDER[@]}"; do
         IFS=':' read -r code name port <<< "${NODES[$idx]}"
         if [ -f "$(node_conf "$code" "$port")" ]; then
             active_nodes+=("$idx")
-            printf "  ${CYAN}[%s]${NC} %s %-18s \tTorPort:${MAGENTA}%s${NC}\n" "$idx" "${EMOJIS[$code]}" "$name" "$port"
+            printf "  ${CYAN}[%s]${NC} ${WHITE}»${NC} %s %-18s ${WHITE}TorPort:${CYAN} %s${NC}\n" "$idx" "${EMOJIS[$code]}" "$name" "$port"
         fi
     done
     if [ ${#active_nodes[@]} -eq 0 ]; then
         err "No active nodes to delete."; sleep 2; return
     fi
-    echo -e "${BLUE}──────────────────────────────────────────────────────────────────${NC}"
-    echo -e "  ${RED}[99] DELETE ALL NODES${NC}"
-    echo -e "${BLUE}──────────────────────────────────────────────────────────────────${NC}"
+    ui_sep
+    echo -e "  ${RED}[99]${NC} ${WHITE}»${NC} DELETE ALL NODES"
+    ui_sep
     read -r -p "Select ID to stop/delete (0 = cancel): " del_sel
     [[ "$del_sel" == "0" || -z "$del_sel" ]] && return
 
@@ -1008,9 +1207,9 @@ edit_delete_nodes() {
 # ================= FIXED EXIT MANAGER (jaye panel-e ghadimi) =================
 show_pins() {
     local idx code name port fps ip risk nick
-    echo -e "${BLUE}──────────────────────────────────────────────────────────────────────────────${NC}"
+    ui_sep
     printf " ${WHITE}%-4s %-4s %-16s %-9s %-16s %-10s %s${NC}\n" "ID" "CC" "Location" "Port" "Fixed IP" "Risk" "Relay"
-    echo -e "${BLUE}──────────────────────────────────────────────────────────────────────────────${NC}"
+    ui_sep
     for idx in "${ORDER[@]}"; do
         IFS=':' read -r code name port <<< "${NODES[$idx]}"
         [ -f "$(node_conf "$code" "$port")" ] || continue
@@ -1019,7 +1218,7 @@ show_pins() {
         [ -z "$ip" ] && ip="(rotating)" && nick="-" && risk="-"
         printf " %-4s %-4s %-16s %-9s %-16s %-10s %s\n" "$idx" "$code" "$name" "$port" "$ip" "$risk" "$nick"
     done
-    echo -e "${BLUE}──────────────────────────────────────────────────────────────────────────────${NC}"
+    ui_sep
 }
 
 pick_node_interactive() {
@@ -1043,33 +1242,37 @@ show_country_pool() {
     file=$(pool_fetch "$code") || { err "Relay pool not found."; return; }
     rows=$(pool_rows "$file")
     if [ -z "$rows" ]; then err "No exit relays found for $code."; return; fi
-    echo -e "\n${WHITE}Top relays for $code (by consensus weight):${NC}"
-    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────${NC}"
-    printf " %-13s %-16s %-9s %-8s %s\n" "fingerprint" "exit IP" "cw" "uptime" "relay"
-    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────${NC}"
-    head -n 12 <<< "$rows" | awk -F'\t' '{ printf " %-13s %-16s %-9s %-8s %s\n", substr($1,1,11), ($3==""?"-":$3), $4, $5"h", $2 }'
-    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────${NC}"
+    echo ""
+    ui_title "Country Relay Pool - $code (Fast/Stable, by consensus weight)"
+    ui_sep
+    printf " ${WHITE}%-13s %-16s %-9s %-10s %-8s %s${NC}\n" "fingerprint" "exit IP" "cw" "bw kB/s" "age h" "relay"
+    ui_sep
+    head -n 12 <<< "$rows" | awk -F'\t' '{ printf " %-13s %-16s %-9s %-10s %-8s %s\n", substr($1,1,11), ($3==""?"-":$3), $4, $7, $8, $2 }'
+    ui_sep
     local total; total=$(wc -l <<< "$rows")
-    echo -e " ${YELLOW}${total} live exit relays for ${code}${NC}\n"
+    ui_note "$total eligible Fast/Stable exit relays for $code"
+    echo ""
     read -r -p "Press Enter..."
 }
 
 exit_settings() {
     while true; do
         draw_header
-        echo -e "📌 ${MAGENTA}[ FIXED EXIT SETTINGS ]${NC}"
-        echo -e "${BLUE}──────────────────────────────────────────────${NC}"
-        echo -e "  Mode           : ${GREEN}$PIN_MODE${NC} (pool size: $PIN_POOL_SIZE)"
-        echo -e "  Risk limit     : ${GREEN}$RISK_MAX${NC} (0..100; lower is stricter)"
-        echo -e "  Samples        : ${GREEN}$PROBE_SAMPLES${NC} exits per selection"
-        echo -e "  SOCKS bind     : ${GREEN}$SOCKS_BIND${NC}"
-        echo -e "  Circuit age    : ${GREEN}${MAX_CIRCUIT_DIRTINESS}s${NC}"
-        echo -e "${BLUE}──────────────────────────────────────────────${NC}"
-        echo -e "  ${GREEN}[1]${NC} ${WHITE}»${NC} Fixed mode (one fixed IP; recommended)"
-        echo -e "  ${GREEN}[2]${NC} ${WHITE}»${NC} Pool mode (IP rotates between selected relays)"
-        echo -e "  ${GREEN}[3]${NC} ${WHITE}»${NC} Change risk limit / samples"
-        echo -e "  ${RED}[0]${NC} ${WHITE}»${NC} Back"
-        echo -e "${BLUE}──────────────────────────────────────────────${NC}"
+        ui_title "Fixed Exit Settings"
+        ui_sep
+        ui_status "Mode" "$PIN_MODE (pool size: $PIN_POOL_SIZE)"
+        ui_status "Risk limit" "$RISK_MAX (0..100; lower is stricter)"
+        ui_status "Samples" "$PROBE_SAMPLES exits per selection"
+        ui_status "Deep tests" "$SPEED_SEARCH_CANDIDATES finalists (small fallback window)"
+        ui_status "Light probes" "$LIGHTWEIGHT_PROBES on reused Tor"
+        ui_status "SOCKS bind" "$SOCKS_BIND"
+        ui_status "Circuit age" "${MAX_CIRCUIT_DIRTINESS}s"
+        ui_sep
+        ui_choice 1 "Fixed mode (one fixed IP; recommended)"
+        ui_choice 2 "Pool mode (IP rotates between selected relays)"
+        ui_choice 3 "Change risk / samples / search settings"
+        ui_choice 0 "Back"
+        ui_sep
         local ch; read -r -p "Selected: " ch
         case "$ch" in
             1) PIN_MODE="fixed"; PIN_POOL_SIZE=1; save_settings; ok "mode = fixed" ;;
@@ -1079,11 +1282,15 @@ exit_settings() {
                save_settings; ok "mode = pool ($PIN_POOL_SIZE)" ;;
             3)
                read -r -p "Risk limit [$RISK_MAX]: " rl
-               [[ "$rl" =~ ^[0-9]+$ ]] && RISK_MAX="$rl"
+               [[ "$rl" =~ ^[0-9]+$ ]] && [ "$rl" -le 100 ] && RISK_MAX="$rl"
                read -r -p "Samples [$PROBE_SAMPLES]: " sm
-               [[ "$sm" =~ ^[0-9]+$ ]] && PROBE_SAMPLES="$sm"
+               [[ "$sm" =~ ^[1-9][0-9]*$ ]] && PROBE_SAMPLES="$sm"
                read -r -p "Circuit age (s) [$MAX_CIRCUIT_DIRTINESS]: " ca
                [[ "$ca" =~ ^[0-9]+$ ]] && MAX_CIRCUIT_DIRTINESS="$ca"
+               read -r -p "Deep-test finalists (1-6) [$SPEED_SEARCH_CANDIDATES]: " df
+               [[ "$df" =~ ^[1-6]$ ]] && SPEED_SEARCH_CANDIDATES="$df"
+               read -r -p "Lightweight probes [$LIGHTWEIGHT_PROBES]: " lp
+               [[ "$lp" =~ ^[1-9][0-9]*$ ]] && LIGHTWEIGHT_PROBES="$lp"
                save_settings; ok "Settings saved" ;;
             0) return ;;
         esac
@@ -1133,10 +1340,11 @@ repin_selected_menu() {
         [ -f "$(node_conf "$code" "$port")" ] && active+=("$idx")
     done
     if [ "${#active[@]}" -eq 0 ]; then warn "No installed nodes to re-pin."; return 0; fi
-    echo -e "\n${CYAN}» Select Nodes to Re-pin${NC}"
-    echo "  Enter IDs or country codes: 02,FR,CA"
-    echo "  Or all except selected countries: ALL,!FR,!US"
-    echo "  Enter 0 to go back. Unselected nodes are not re-pinned."
+    echo ""
+    ui_title "Select Nodes to Re-pin"
+    ui_note "Enter IDs or country codes: 02,FR,CA"
+    ui_note "Or all except selected countries: ALL,!FR,!US"
+    ui_note "Enter 0 to go back. Unselected nodes are not re-pinned."
     read -r -p "Select nodes: " raw || return 0
     raw=${raw//[[:space:]]/}
     raw=${raw^^}
@@ -1179,19 +1387,20 @@ repin_selected_menu() {
         else skipped+=("$idx"); fi
     done
     if [ "${#selected[@]}" -eq 0 ]; then warn "No nodes selected; nothing was changed."; return 0; fi
-    echo -e "\n${YELLOW}» Confirm Re-pin Selection${NC}"
-    echo "  RE-PIN (IP may change; node may briefly disconnect):"
+    echo ""
+    ui_title "Confirm Re-pin Selection"
+    ui_note "RE-PIN (IP may change; node may briefly disconnect):"
     for idx in "${selected[@]}"; do
         IFS=':' read -r code name port <<< "${NODES[$idx]}"
         ip=$(state_get "$code" "$port" exit_ip 2>/dev/null) || ip=''
-        printf '    [%s] %-3s %-18s current IP: %s\n' "$idx" "$code" "$name" "${ip:-(not pinned)}"
+        printf '  ${CYAN}[%s]${NC} ${WHITE}»${NC} %-3s %-18s current IP: %s\n' "$idx" "$code" "$name" "${ip:-(not pinned)}"
     done
-    echo "  KEEP (not re-pinned by this action):"
+    ui_note "KEEP (not re-pinned by this action):"
     if [ "${#skipped[@]}" -eq 0 ]; then echo "    None"; fi
     for idx in "${skipped[@]}"; do
         IFS=':' read -r code name port <<< "${NODES[$idx]}"
         ip=$(state_get "$code" "$port" exit_ip 2>/dev/null) || ip=''
-        printf '    [%s] %-3s %-18s current IP: %s\n' "$idx" "$code" "$name" "${ip:-(not pinned)}"
+        printf '  ${CYAN}[%s]${NC} ${WHITE}»${NC} %-3s %-18s current IP: %s\n' "$idx" "$code" "$name" "${ip:-(not pinned)}"
     done
     warn "Selected nodes may get a different IP, even if the previous exit was faster."
     warn "Scheduled optimizer or auto-heal settings are unchanged and may later change other IPs."
@@ -1210,19 +1419,19 @@ exit_manager() {
     load_settings
     while true; do
         draw_header
-        echo -e "📌 ${MAGENTA}[ FIXED EXIT IP MANAGER ]${NC}"
-        echo -e "${BLUE}=============================================${NC}"
+        ui_title "Fixed Exit IP Manager"
+        ui_sep
         show_pins
-        echo -e "  ${GREEN}[1]${NC} ${WHITE}»${NC} Re-pin One Node (same country)"
-        echo -e "  ${GREEN}[2]${NC} ${WHITE}»${NC} Re-pin Selected Nodes (or All Except...)"
-        echo -e "  ${GREEN}[3]${NC} ${WHITE}»${NC} View Country Relay Pool"
-        echo -e "  ${GREEN}[4]${NC} ${WHITE}»${NC} Change Settings (fixed / pool, risk, samples)"
-        echo -e "  ${RED}[5]${NC} ${WHITE}»${NC} Return One Node to Rotating Mode (unpin)"
-        echo -e "  ${GREEN}[6]${NC} ${WHITE}»${NC} Optimize speed now (may change fixed IPs)"
-        echo -e "  ${GREEN}[7]${NC} ${WHITE}»${NC} Enable speed optimizer every 6 hours"
-        echo -e "  ${RED}[8]${NC} ${WHITE}»${NC} Disable speed optimizer schedule"
-        echo -e "  ${YELLOW}[0]${NC} ${WHITE}»${NC} Return to Main Menu"
-        echo -e "${BLUE}=============================================${NC}"
+        ui_choice 1 "Re-pin One Node (same country)"
+        ui_choice 2 "Re-pin Selected Nodes (or All Except...)"
+        ui_choice 3 "View Country Relay Pool"
+        ui_choice 4 "Change Settings (fixed / pool, risk, samples)"
+        ui_choice 5 "Return One Node to Rotating Mode (unpin)"
+        ui_choice 6 "Optimize speed now (may change fixed IPs)"
+        ui_choice 7 "Enable speed optimizer every 6 hours"
+        ui_choice 8 "Disable speed optimizer schedule"
+        ui_choice 0 "Return to Main Menu"
+        ui_sep
         local opt; read -r -p "Selected option: " opt
         case "$opt" in
             1)
@@ -1295,7 +1504,7 @@ def color(code, text):
 
 def header(title, status=None):
     print('\n' + color('1;35', ' ╔════════════════════════════════════════════════════════╗'))
-    print(color('1;35', ' ║') + color('1;36', '  ' + title.ljust(54)) + color('1;35', '║'))
+    print(color('1;35', ' ║') + color('1;36', '  ' + title[:54].ljust(54)) + color('1;35', '║'))
     if status is not None:
         api='CONNECTED' if status['api'] else 'FAILED'
         cert='VERIFIED' if status['certificate'] else 'NOT VERIFIED'
@@ -1305,9 +1514,14 @@ def header(title, status=None):
                 + color('1;32' if status['certificate'] else '1;33', cert))
         print(color('1;35', ' ║') + styled + ' ' * max(0, 56-len(plain)) + color('1;35', '║'))
     print(color('1;35', ' ╚════════════════════════════════════════════════════════╝'))
+    print()
 
-def choice(label, text, style='1;32'):
-    print('  ' + color(style, '[' + label + ']') + ' » ' + text)
+def choice(label, text, style=None):
+    # Keep option numbering and arrows identical in the shell and Python menus.
+    print('  ' + color('1;36', '[' + label + ']') + color('1;37', ' »') + ' ' + text)
+
+def separator():
+    print(color('1;34', '  ' + '─' * 54))
 
 def clean_input(raw):
     if '\ufffd' in raw or any(0xDC80 <= ord(ch) <= 0xDCFF for ch in raw):
@@ -1594,7 +1808,7 @@ def get_choices(prompt, options):
         name=item.get('name', code) if isinstance(item,dict) else code
         flag=item.get('flag', '') if isinstance(item,dict) else ''
         choice(str(number).zfill(2), (flag + ' ' if flag else '') + code + ' - ' + name, '1;36')
-    print(color('1;34', '  ──────────────────────────────────────────────────────'))
+    separator()
     choice('99', 'All countries (ALL)', '1;33')
     choice('0', 'Back', '1;31')
     print('\n  Example: 1,3 or US,CA  |  ALL = all countries')
@@ -1914,7 +2128,7 @@ def connect_panel(root, path, force_new=False):
             load_state(path,panel)
         except (PanelError, OSError, ValueError) as exc:
             print('\n  ' + color('1;31','[!]') + ' ' + str(exc))
-            print(color('1;34', '  ──────────────────────────────────────────────────────'))
+            separator()
             choice('1', 'Retry connection', '1;36')
             choice('2', 'Change URL / token', '1;33')
             choice('0', 'Back', '1;31')
@@ -1935,7 +2149,7 @@ def main():
     panel,status=connected
     while True:
         header('3X-UI MANAGER', status)
-        print(color('1;34', '  ──────────────────────────────────────────────────────'))
+        separator()
         choice('1', 'Add Countries to 3x-ui')
         choice('2', 'Delete Managed Countries', '1;33')
         choice('3', 'View Managed Countries', '1;36')
@@ -1943,7 +2157,7 @@ def main():
         choice('5', 'View Lock Status and Process ID', '1;33')
         choice('6', 'Change Panel URL or API Token', '1;36')
         choice('7', 'Delete Saved Credentials', '1;31')
-        print(color('1;34', '  ──────────────────────────────────────────────────────'))
+        separator()
         choice('0', 'Return to Main Menu', '1;31')
         try:
             action=clean_input(input('\n  Enter choice [0-7]: '))
@@ -1982,7 +2196,7 @@ def main():
                 if not state['countries']: print('  No managed countries have been added yet.')
                 for code, rec in sorted(state['countries'].items()):
                     print('  ' + color('1;36', code) + '  |  inbound port: ' + str(rec.get('port','?')) + '  |  ' + str(rec.get('phase','?')))
-                print(color('1;34', '  ──────────────────────────────────────────────────────'))
+                separator()
                 choice('0', 'Return to 3x-ui Manager', '1;31')
                 while True:
                     if clean_input(input('\n  Enter choice [0]: '))=='0': break
@@ -2080,25 +2294,93 @@ measure_exit_speed() (
     printf '%s\n' "$metrics"
 )
 
-# Input/output retain the original nine-column selection format. Rank a bounded
-# shortlist by median measured throughput, then latency; never fall back to an
-# unmeasured or over-risk exit if the benchmark fails.
-rank_exits_by_speed() {
-    local code=$1 ranked=$2 required=${3:-1} max=${SPEED_SEARCH_CANDIDATES:-3}
+# Input/output retain the original nine-column selection format. A reused Tor
+# supplies lightweight latency observations; bounded deep tests add median
+# throughput/latency and the combined quality score. Never fall back to an
+# unmeasured or over-risk exit if the benchmark fails. The optional fifth
+# argument receives the internal 11-column metrics for the optimizer.
+rank_exits_by_speed() (
+    local code=$1 ranked=$2 required=${3:-1} probe_port=${4:-} metrics_out=${5:-}
+    local max=${SPEED_SEARCH_CANDIDATES:-2}
     local row score ip fp risk lat nick cw up net24 metrics values speed medianlat
-    local tested=0 results=0 result_file
+    local tested=0 results=0 result_file obs_file light_file pool meta bw age newscore
+    local fallback_limit medianlat_obs
     [[ "$max" =~ ^[1-6]$ ]] || { err "SPEED_SEARCH_CANDIDATES must be between 1 and 6."; return 1; }
     [[ "$required" =~ ^[1-4]$ ]] || return 1
     [ "$max" -ge "$required" ] || max=$required
+    [[ "$RISK_MAX" =~ ^[0-9]+$ ]] || RISK_MAX=50
+
+    # The caller normally supplies the already-bootstrapped discovery Tor.
+    # The fallback keeps this function useful to older callers.
+    if [ -z "$probe_port" ]; then
+        local idx node_code node_name node_port
+        for idx in "${ORDER[@]}"; do
+            IFS=':' read -r node_code node_name node_port <<< "${NODES[$idx]}"
+            [ "$node_code" = "$code" ] && { probe_port=$node_port; break; }
+        done
+    fi
+    [ -n "$probe_port" ] || { err "$code: no Tor port for lightweight probes."; return 1; }
+
     result_file=$(mktemp) || return 1
+    obs_file=$(mktemp) || { rm -f "$result_file"; return 1; }
+    light_file=$(mktemp) || { rm -f "$result_file" "$obs_file"; return 1; }
+    trap 'rm -f "$result_file" "$obs_file" "$light_file"' EXIT
+    if [ -n "$metrics_out" ]; then : > "$metrics_out" || return 1; fi
+    pool=$(pool_fetch "$code" 2>/dev/null || true)
+
+    # Reuse one Tor process for a small latency sample. No per-candidate Tor
+    # bootstrap is needed for this pass; deep tests are reserved for finalists.
+    log "$code: ${LIGHTWEIGHT_PROBES:-5} lightweight latency probes on reused Tor..."
+    sample_exit_observations "$probe_port" "${LIGHTWEIGHT_PROBES:-5}" > "$obs_file" || true
+
+    # Refresh latencies and the quality score before choosing deep-test finalists.
     while IFS= read -r row; do
         [ -n "$row" ] || continue
         IFS=$'\t' read -r score ip fp risk lat nick cw up net24 <<< "$row"
         [[ "$fp" =~ ^[A-Fa-f0-9]{40}$ && "$risk" =~ ^[0-9]+$ ]] || continue
         [ "$risk" -le "$RISK_MAX" ] || continue
-        [ "$tested" -lt "$max" ] || break
+        medianlat_obs=$(awk -F'\t' -v ip="$ip" '$1 == ip {print $2}' "$obs_file" \
+            | sort -n | awk '{v[NR]=$1} END {if (NR) print v[int((NR+1)/2)]}')
+        [ -n "$medianlat_obs" ] && lat=$medianlat_obs
+        cw=${cw:-0}; up=${up:-0}; bw=0; age=0
+        if [ -n "$pool" ]; then
+            meta=$(relay_meta "$pool" "$fp")
+            bw=$(cut -f7 <<< "$meta"); age=$(cut -f8 <<< "$meta")
+            bw=${bw:-0}; age=${age:-0}
+        fi
+        newscore=$(score_exit "$risk" "$lat" "$cw" "$up" "$bw" "$age")
+        [ -n "$net24" ] || net24=$(cut -d. -f1-3 <<< "$ip")
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+            "$newscore" "$ip" "$fp" "$risk" "$lat" "$nick" "$cw" "$up" "$net24" >> "$light_file"
+    done <<< "$ranked"
+    [ -s "$light_file" ] || { err "$code: no eligible exits to benchmark."; return 1; }
+    # Preserve network diversity after recomputing scores; the final selector
+    # applies the same /24 and /16 rules again with a safe fallback.
+    sort -t $'\t' -k1,1nr -k5,5n "$light_file" |
+        awk -F'\t' 'BEGIN {OFS="\t"} {
+            split($2, a, /\./); n16=a[1] "." a[2];
+            if (seen24[$9]++) $1 -= 15;
+            if (seen16[n16]++) $1 -= 5;
+            print
+        }' |
+        sort -t $'\t' -k1,1nr -k5,5n -o "$light_file" || return 1
+
+    # Deep-test the bounded shortlist. If a finalist fails, a small fallback
+    # window looks for enough verified exits without testing the whole pool.
+    fallback_limit=$((max + 2))
+    [ "$fallback_limit" -gt 6 ] && fallback_limit=6
+    local -A tested_fps=()
+    while IFS= read -r row; do
+        [ -n "$row" ] || continue
+        IFS=$'\t' read -r score ip fp risk lat nick cw up net24 <<< "$row"
+        [[ "$fp" =~ ^[A-Fa-f0-9]{40}$ && "$risk" =~ ^[0-9]+$ ]] || continue
+        [ "$risk" -le "$RISK_MAX" ] || continue
+        [ -z "${tested_fps[$fp]:-}" ] || continue
+        if [ "$tested" -ge "$fallback_limit" ]; then break; fi
+        if [ "$tested" -ge "$max" ] && [ "$results" -ge "$required" ]; then break; fi
+        tested_fps[$fp]=1
         tested=$((tested + 1))
-        log "$code: testing exit $tested/$max ($ip; 3 x 1 MiB downloads)..."
+        log "$code: deep-testing finalist $tested ($ip; 3 x 1 MiB downloads)..."
         if ! metrics=$(measure_exit_speed "$code" "$fp" "$ip"); then
             warn "$code: speed test failed for $ip; skipping."
             continue
@@ -2112,18 +2394,30 @@ rank_exits_by_speed() {
             warn "$code: invalid speed results for $ip; skipping."; continue;
         }
         IFS=$'\t' read -r speed medianlat <<< "$values"
-        printf '%s\t%s\t%s\n' "$row" "$speed" "$medianlat" >> "$result_file"
+        [[ "$speed" =~ ^[0-9]+([.][0-9]+)?$ && "$medianlat" =~ ^[0-9]+$ ]] || continue
+        cw=${cw:-0}; up=${up:-0}; bw=0; age=0
+        if [ -n "$pool" ]; then
+            meta=$(relay_meta "$pool" "$fp")
+            bw=$(cut -f7 <<< "$meta"); age=$(cut -f8 <<< "$meta")
+            bw=${bw:-0}; age=${age:-0}
+        fi
+        newscore=$(score_exit "$risk" "$medianlat" "$cw" "$up" "$bw" "$age" "$speed")
+        [ -n "$net24" ] || net24=$(cut -d. -f1-3 <<< "$ip")
+        # Ten/eleven columns are internal; the public result remains nine columns.
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+            "$newscore" "$ip" "$fp" "$risk" "$medianlat" "$nick" "$cw" "$up" "$net24" "$speed" "$medianlat" >> "$result_file"
         log "$code: $ip median download $(awk -v s="$speed" 'BEGIN {printf "%.2f", s*8/1000000}') Mbps; latency ${medianlat} ms."
         results=$((results + 1))
-    done <<< "$ranked"
+    done < "$light_file"
+
     if [ "$results" -lt "$required" ]; then
         warn "$code: only $results speed-tested exits available; $required required."
-        rm -f "$result_file"
         return 1
     fi
-    sort -t $'\t' -k10,10nr -k11,11n "$result_file" | cut -f1-9
-    rm -f "$result_file"
-}
+    if [ -n "$metrics_out" ]; then cp "$result_file" "$metrics_out" || return 1; fi
+    # Combined quality score first, then throughput and latency as tie-breakers.
+    sort -t $'\t' -k1,1nr -k10,10nr -k11,11n "$result_file" | cut -f1-9
+)
 
 optimizer_restore() {
     local code=$1 port=$2 conf=$3 state=$4 backup=$5
@@ -2134,8 +2428,9 @@ optimizer_restore() {
 }
 
 optimize_one() (
-    local code=$1 name=$2 port=$3 conf state oldip oldfps oldhash pool tmp probeport samples candidate fp risk
-    local base_metrics new_metrics line oldrisk newscore nick backup metadata
+    local code=$1 name=$2 port=$3 conf state oldip oldfps oldhash tmp probeport
+    local base_metrics ranked alternatives candidate fp risk candlat nick cw up net24
+    local new_metrics line oldrisk newscore backup metrics_file metrics_row speed medianlat discovery_line
     conf=$(node_conf "$code" "$port"); state=$(node_state "$code" "$port")
     [ -f "$conf" ] && [ -s "$state" ] || return 1
     oldip=$(state_get "$code" "$port" exit_ip) || return 1
@@ -2144,29 +2439,35 @@ optimize_one() (
     grep -Fxq "ExitNodes \$$oldfps" "$conf" && grep -Fxq 'StrictNodes 1' "$conf" || return 1
     oldhash=$(sha256sum "$conf" "$state") || return 1
     optimizer_verify_three "$port" "$oldip" || { warn "$code: current pin not healthy; skipping speed test"; return 1; }
-    log "$code: measuring current route (3 downloads)..."
-    base_metrics=$(optimizer_metrics "$port") || { warn "$code: current speed measurement failed"; return 1; }
-    pool=$(pool_fetch "$code") || return 1
+    log "$code: measuring current route (3 x 1 MiB downloads)..."
+    # Use the same payload size as the deep-tested candidate for a fair comparison.
+    base_metrics=$(optimizer_metrics "$port" 1048576) || { warn "$code: current speed measurement failed"; return 1; }
+
     tmp=$(mktemp -d) || return 1
-    trap 'if optimizer_temp_stop "$tmp"; then rm -rf "$tmp"; else warn "Temporary Tor files retained at $tmp"; fi' EXIT
+    metrics_file=$(mktemp) || { rm -rf "$tmp"; return 1; }
+    trap 'if optimizer_temp_stop "$tmp"; then rm -rf "$tmp"; else warn "Temporary Tor files retained at $tmp"; fi; rm -f "$metrics_file"' EXIT
     probeport=$(optimizer_free_port) || return 1
-    log "$code: sampling exits using an isolated Tor process..."
-    optimizer_temp_start "$tmp" "$probeport" "ExitNodes {${code,,}}" || { warn "$code: isolated Tor bootstrap failed"; return 1; }
-    samples=$(sample_exits "$probeport" "$PROBE_SAMPLES")
-    candidate=$(sort -n -k2,2 <<< "$samples" | awk -F'\t' -v old="$oldip" 'NF >= 2 && $1 != old { print $1; exit }')
-    [ -n "$candidate" ] || { warn "$code: no alternative sampled"; return 1; }
-    fp=$(relay_fp_for_ip "$pool" "$candidate")
-    [[ "$fp" =~ ^[A-Fa-f0-9]{40}$ ]] || { warn "$code: candidate relay not verified"; return 1; }
-    metadata=$(relay_meta "$pool" "$fp")
-    [ -n "$metadata" ] || { warn "$code: candidate is not an eligible running relay"; return 1; }
-    risk=$(risk_of_ip "$candidate")
-    [[ "$risk" =~ ^[0-9]+$ ]] && [ "$risk" -le "$RISK_MAX" ] || { warn "$code: candidate exceeds risk limit"; return 1; }
+    discovery_line=$(discovery_exit_line "$code") || { warn "$code: no eligible discovery relays"; return 1; }
+    log "$code: discovering alternatives with one isolated Tor process..."
+    optimizer_temp_start "$tmp" "$probeport" "$discovery_line" || { warn "$code: isolated Tor bootstrap failed"; return 1; }
+    ranked=$(choose_best_exit "$code" "$probeport") || return 1
+    alternatives=$(awk -F'\t' -v old="$oldip" -v oldfp="$oldfps" \
+        'NF >= 9 && $2 != old && $3 != oldfp {print}' <<< "$ranked")
+    [ -n "$alternatives" ] || { log "$code: no alternative sampled; current pin retained."; return 0; }
+    ranked=$(rank_exits_by_speed "$code" "$alternatives" 1 "$probeport" "$metrics_file") || {
+        warn "$code: no verified alternative; current pin retained."
+        return 0
+    }
     optimizer_temp_stop "$tmp" || return 1
-    optimizer_temp_start "$tmp" "$probeport" "ExitNodes \$$fp" || return 1
-    optimizer_verify_three "$probeport" "$candidate" || { warn "$code: candidate pin verification failed"; return 1; }
-    log "$code: measuring candidate route (3 downloads)..."
-    new_metrics=$(optimizer_metrics "$probeport") || { warn "$code: candidate speed measurement failed"; return 1; }
-    optimizer_verify_three "$probeport" "$candidate" || return 1
+
+    IFS=$'\t' read -r newscore candidate fp risk candlat nick cw up net24 <<< "$(head -n 1 <<< "$ranked")"
+    metrics_row=$(awk -F'\t' -v ip="$candidate" -v fp="$fp" '$2 == ip && $3 == fp {print; exit}' "$metrics_file")
+    speed=$(cut -f10 <<< "$metrics_row"); medianlat=$(cut -f11 <<< "$metrics_row")
+    [[ "$speed" =~ ^[0-9]+([.][0-9]+)?$ && "$medianlat" =~ ^[0-9]+$ ]] || return 1
+    # rank_exits_by_speed has already verified the candidate and measured its
+    # median. Reuse those values for the same improvement threshold as before.
+    new_metrics=$(jq -cn --argjson latency "$medianlat" --argjson throughput "$speed" \
+        '{latency:[$latency,$latency,$latency],throughput:[$throughput,$throughput,$throughput]}') || return 1
     if ! optimizer_is_better "$base_metrics" "$new_metrics" >/dev/null; then
         log "$code: candidate did not meet improvement threshold; current pin retained."
         return 0
@@ -2178,15 +2479,19 @@ optimize_one() (
     cp -p "$conf" "$backup/config" && cp -p "$state" "$backup/state" || return 1
     line=$(exit_line_for_fps "$fp")
     warn "$code: faster candidate $candidate selected; IP will change."
-    write_torrc "$code" "$port" "$line"
-    start_node "$code" "$port"
+    if ! write_torrc "$code" "$port" "$line"; then
+        optimizer_restore "$code" "$port" "$conf" "$state" "$backup"
+        return 1
+    fi
+    if ! start_node "$code" "$port"; then
+        optimizer_restore "$code" "$port" "$conf" "$state" "$backup"
+        return 1
+    fi
     if ! wait_socks "$port" 90 || ! optimizer_verify_three "$port" "$candidate"; then
         optimizer_restore "$code" "$port" "$conf" "$state" "$backup"
         return 1
     fi
     oldrisk=$risk
-    newscore=0
-    nick=$(cut -f2 <<< "$metadata"); nick=${nick:-unknown}
     if ! PIN_MODE=fixed state_write "$code" "$port" "$candidate" "$oldrisk" "$newscore" "$line" "$fp" "$nick"; then
         optimizer_restore "$code" "$port" "$conf" "$state" "$backup"
         return 1
@@ -2255,6 +2560,9 @@ cmd_verify() {
     local conf; conf=$(node_conf "$code" "$port")
     [ -f "$conf" ] || { err "$code nasb nist."; return 1; }
 
+    draw_header
+    ui_title "Verify Fixed Exit - $code"
+    ui_sep
     local line state_ip measured verdict
     line=$(awk '/^ExitNodes/ {print $2; exit}' "$conf")
     state_ip=$(state_get "$code" "$port" exit_ip)
@@ -2263,10 +2571,10 @@ cmd_verify() {
     verdict=$(classify_exit_state "$line" "$state_ip" "$measured")
 
     echo ""
-    echo -e "  ${WHITE}${code} - ${name}${NC}  port ${port}"
-    echo -e "  torrc      : ExitNodes ${line}"
-    echo -e "  state      : ${state_ip:-(nadarad)}"
-    echo -e "  measured   : ${measured:-(hich javabi)}"
+    ui_status "Node" "$code - $name (port $port)"
+    ui_status "torrc" "ExitNodes $line"
+    ui_status "state" "${state_ip:-(nadarad)}"
+    ui_status "measured" "${measured:-(hich javabi)}"
     case "$verdict" in
         FIXED)    ok "verdict: FIXED — hame-ye darkhast-ha hamoon IP ra dadand" ;;
         CHURNING) warn "verdict: CHURNING — node pin NASHODE; IP tab-e har circuit avaz mishavad."
@@ -2282,10 +2590,11 @@ cmd_verify() {
 
 cmd_doctor() {
     local idx code name port conf line state_ip measured verdict any=0
-    echo -e "${CYAN}=== DOCTOR ===${NC}  (5 darkhast baraye har node)
-"
-    printf " %-4s %-6s %-14s %-16s %-34s %s\n" "CC" "port" "torrc" "pinned/state IP" "measured (unique)" "verdict"
-    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────────────────────${NC}"
+    ui_title "Doctor - Fixed Exit Diagnostics"
+    ui_note "5 darkhast baraye har node"
+    ui_sep
+    printf " ${WHITE}%-4s %-6s %-14s %-16s %-34s %s${NC}\n" "CC" "port" "torrc" "pinned/state IP" "measured (unique)" "verdict"
+    ui_sep
     for idx in "${ORDER[@]}"; do
         IFS=':' read -r code name port <<< "${NODES[$idx]}"
         conf=$(node_conf "$code" "$port")
@@ -2298,7 +2607,7 @@ cmd_doctor() {
         printf " %-4s %-6s ExitNodes %-6s %-16s %-34s %s\n"             "$code" "$port" "$line" "${state_ip:-—}" "${measured:-—}" "$verdict"
     done
     [ "$any" -eq 0 ] && { err "hich node-i nasb nist."; return 1; }
-    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────────────────────${NC}"
+    ui_sep
 
     # joz'iyat-e IP-ha (aya vaghean Tor exit hastand?)
     for idx in "${ORDER[@]}"; do
@@ -2308,7 +2617,7 @@ cmd_doctor() {
         measured=$(distinct_probes "$port" 3)
         [ -z "$measured" ] && continue
         echo ""
-        echo -e "  ${WHITE}${code}:${NC}"
+        printf '  ${CYAN}[%s]${NC} ${WHITE}»${NC} %s\n' "$idx" "$code"
         local ip
         for ip in $measured; do
             echo -e "    ${ip} → $(relay_info "$ip")"
@@ -2326,9 +2635,10 @@ cmd_doctor() {
 cmd_xui() {
     local idx code name port probe pinfo tag rows="" any=0
     local -a list=()
-    echo -e "${CYAN}=== Xray / 3x-ui wiring ===${NC}\n"
-    printf " %-4s %-6s %-16s %-22s %s\n" "CC" "port" "outbound tag" "inbound tag (replace)" "socks port"
-    echo -e "${BLUE}──────────────────────────────────────────────────────────────────────────────${NC}"
+    ui_title "Xray / 3x-ui wiring"
+    echo ""
+    printf " ${WHITE}%-4s %-6s %-16s %-22s %s${NC}\n" "CC" "port" "outbound tag" "inbound tag (replace)" "socks port"
+    ui_sep
     for idx in "${ORDER[@]}"; do
         IFS=':' read -r code name port <<< "${NODES[$idx]}"
         [ -f "$(node_conf "$code" "$port")" ] || continue
@@ -2339,16 +2649,17 @@ cmd_xui() {
         list+=("${code} ${port}")
     done
     [ "$any" -eq 0 ] && { err "hich node-i nasb nist."; return 1; }
-    echo -e "${BLUE}──────────────────────────────────────────────────────────────────────────────${NC}\n"
+    ui_sep
+    echo ""
 
     rows=$(printf '%s\n' "${list[@]}")
-    echo -e "${YELLOW}--- OUTBOUNDS${NC} (3x-ui → Outbounds → JSON / ya yek-yek add konid) ${YELLOW}---${NC}"
+    ui_note "OUTBOUNDS (3x-ui → Outbounds → JSON / ya yek-yek add konid)"
     printf '%s\n' "$rows" | jq -R -s '
         split("\n") | map(select(length > 0) | split(" "))
         | map({tag: (.[0] + "-socks"), protocol: "socks",
                settings: {servers: [{address: "127.0.0.1", port: (.[1] | tonumber)}]}})'
     echo ""
-    echo -e "${YELLOW}--- ROUTING RULES${NC} (3x-ui → Routing) ${YELLOW}---${NC}"
+    ui_note "ROUTING RULES (3x-ui → Routing)"
     printf '%s\n' "$rows" | jq -R -s '
         split("\n") | map(select(length > 0) | split(" "))
         | map({type: "field", inboundTag: ["inbound-" + .[0]], outboundTag: (.[0] + "-socks")})'
@@ -2441,6 +2752,23 @@ node_lock_manager() {
     NODE_APP_LOCK_PATH="${NODE_APP_LOCK_FILE:-/run/lock/node-app.lock}" python3 - <<'NODE_APP_LOCK_PY'
 import fcntl, os, signal, stat, sys, time
 
+def color(code, text):
+    if sys.stdout.isatty() and not os.environ.get('NO_COLOR') and os.environ.get('TERM') != 'dumb':
+        return '\033[' + code + 'm' + text + '\033[0m'
+    return text
+
+def header(title):
+    print('\n' + color('1;35', ' ╔════════════════════════════════════════════════════════╗'))
+    print(color('1;35', ' ║') + color('1;36', '  ' + title[:54].ljust(54)) + color('1;35', '║'))
+    print(color('1;35', ' ╚════════════════════════════════════════════════════════╝'))
+    print()
+
+def choice(label, text):
+    print('  ' + color('1;36', '[' + label + ']') + color('1;37', ' »') + ' ' + text)
+
+def separator():
+    print(color('1;34', '  ' + '─' * 54))
+
 def proc_info(pid):
     try:
         with open(f'/proc/{pid}/stat', encoding='ascii') as f: raw=f.read()
@@ -2508,10 +2836,8 @@ def main():
         try: free,st=status(path)
         except OSError as exc:
             print('\n  [!] Cannot inspect node lock:',exc); return
-        print('\n ╔════════════════════════════════════════════════════════╗')
-        print(' ║  NODE OPERATION LOCK                                   ║')
-        print(' ╚════════════════════════════════════════════════════════╝')
-        print('  Status: ' + ('FREE' if free else 'IN USE'))
+        header('NODE OPERATION LOCK')
+        print('  ' + color('1;36', 'Status:') + ' ' + color('1;32' if free else '1;33', 'FREE' if free else 'IN USE'))
         if not free:
             items=snapshot(); candidates=[]
             print('  Processes with the lock file open (not necessarily the lock owner):')
@@ -2523,14 +2849,14 @@ def main():
                     print('  PID: {}  |  {}  |  state: {}{}'.format(pid,name,info['state'],'  |  stopped node-app candidate' if can else ''))
             if not candidates: print('  No safely identifiable stopped node-app candidate found.')
             print('  [!] Opening the file does not prove that a process owns the lock.')
-        print('  ──────────────────────────────────────────────────────')
-        print('  [1] » Refresh Status')
-        if not free: print('  [2] » Inspect and Close a Stopped node-app Session')
-        print('  [0] » Return to Main Menu')
-        choice=input('\n  Enter choice: ').strip()
-        if choice=='0': return
-        if choice=='1': continue
-        if choice!='2' or free:
+        separator()
+        choice('1', 'Refresh Status')
+        if not free: choice('2', 'Inspect and Close a Stopped node-app Session')
+        choice('0', 'Return to Main Menu')
+        action=input('\n  Enter choice: ').strip()
+        if action=='0': return
+        if action=='1': continue
+        if action!='2' or free:
             print('  [!] Invalid choice.'); continue
         raw=input('  Enter stopped node-app PID (0 = cancel): ').strip()
         if raw=='0': continue
@@ -2619,7 +2945,7 @@ node-app (fixed exits)
   node-app --xui          # JSON-e amade-ye outbound + routing baraye 3x-ui
   node-app --xui-manage   # manage 3x-ui via API
   node-app --auto-heal    # baraye cron
-  node-app --optimize     # isolated speed tests; may change fixed IPs
+  node-app --optimize     # bounded speed tests; may change fixed IPs
 EOF
             exit 0 ;;
     esac
@@ -2633,22 +2959,23 @@ EOF
             echo -e "   ${WHITE}System Status:${NC} ${RED}Not Ready${NC} (option 1)"
         fi
         echo -e "   ${WHITE}Exit mode:${NC} ${CYAN}${PIN_MODE} (${PIN_POOL_SIZE})${NC} · risk<${RISK_MAX}"
-        echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}"
+        ui_sep
         echo -e "  ${CYAN}[1]${NC} ${WHITE}»${NC} Install Engine & Core Tools"
         echo -e "  ${CYAN}[2]${NC} ${WHITE}»${NC} Update System"
         echo -e "  ${CYAN}[3]${NC} ${WHITE}»${NC} Uninstall System"
-        echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}"
+        ui_sep
         echo -e "  ${GREEN}[4]${NC} ${WHITE}»${NC} Add Location Node (Fixed IP)"
         echo -e "  ${GREEN}[5]${NC} ${WHITE}»${NC} Bulk Add Nodes (Multiple/All)"
         echo -e "  ${GREEN}[6]${NC} ${WHITE}»${NC} View Active Nodes"
         echo -e "  ${GREEN}[7]${NC} ${WHITE}»${NC} Edit or Delete Nodes"
-        echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}"
+        ui_sep
         echo -e "  ${YELLOW}[8]${NC} ${WHITE}»${NC} 3x-ui Manager"
         echo -e "  ${YELLOW}[9]${NC} ${WHITE}»${NC} Fixed Exit IP Manager"
         echo -e "  ${CYAN}[10]${NC} ${WHITE}»${NC} Node Operation Lock Manager"
-        echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}"
+        ui_sep
         echo -e "  ${RED}[0]${NC} ${WHITE}»${NC} Exit Program"
-        echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}\n"
+        ui_sep
+        echo ""
         local main_choice
         read -r -p "Enter choice [0-10]: " main_choice || exit 0   # EOF (cron/pipe) -> kharej shav
         case "$main_choice" in
