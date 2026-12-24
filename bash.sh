@@ -238,7 +238,9 @@ EOF
 # relay - and therefore the IP - stays exactly the one that was measured.
 
 ONIONOO_URL="${ONIONOO_URL:-https://onionoo.torproject.org/details}"
-PIN_EXIT_ON_DEPLOY="${PIN_EXIT_ON_DEPLOY:-1}"
+# Pinning a single relay can raise latency; deploys stay on country rotation
+# unless you set PIN_EXIT_ON_DEPLOY=1 or use menu [p].
+PIN_EXIT_ON_DEPLOY="${PIN_EXIT_ON_DEPLOY:-0}"
 
 node_probe_ip() {
     curl -s --socks5-hostname "127.0.0.1:$1" https://api.ipify.org --max-time 15 2>/dev/null | tr -d '\0' | head -c 64
@@ -337,6 +339,99 @@ unpin_node_exit() {
     echo -e "  ${YELLOW}○${NC} $code: back to $code rotation${ip:+ (ip=$ip)}"
 }
 
+# measure one HTTP round-trip through the node's SOCKS port; prints seconds
+node_measure_latency() {
+    local port=$1 i=0 t samples=""
+    while [ $i -lt 3 ]; do
+        t=$(curl -s -o /dev/null -w '%{time_total}' --socks5-hostname "127.0.0.1:$port" \
+            https://www.gstatic.com/generate_204 --max-time 12 2>/dev/null)
+        [[ "$t" =~ ^[0-9]+(\.[0-9]+)?$ ]] && samples="${samples}${t}"$'\n'
+        i=$((i+1))
+    done
+    [ -z "$samples" ] && return 1
+    printf '%s' "$samples" | sort -n | awk '{a[NR]=$1} END{print a[int((NR+1)/2)]}'
+}
+
+lt_than() { awk -v a="$1" -v b="$2" 'BEGIN{exit !(a<b)}'; }
+
+# Sample several exit relays, then pin the fastest one.
+# pin_best_exit CODE NAME PORT [ROUNDS]
+pin_best_exit() {
+    local code=$1 name=$2 out_port=$3 rounds=${4:-5}
+    local conf="$BASE_DIR/node_${code}_${out_port}.conf"
+    local data="$DATA_DIR/${code}_${out_port}"
+    local ip_file="$data/last_ip.txt" meta="$data/exit_pin.txt"
+    local samples="$data/exit_samples.txt"
+
+    [ -f "$conf" ] || { echo -e "  ${RED}✗${NC} $code: config not found"; return 1; }
+    mkdir -p "$data"
+
+    if node_is_pinned "$conf"; then
+        sed -i -E "s|^ExitNodes[[:space:]].*|ExitNodes {$code}|" "$conf"
+        rm -f "$meta"
+        echo -e "  ${YELLOW}[i]${NC} $code: was pinned - unpinned first to sample different relays"
+    fi
+
+    echo -e "  ${CYAN}[*]${NC} $code $name: sampling $rounds exit relays (node restarts each round, stays online after)..."
+
+    : > "$samples"
+    local r ip fp lat best_lat="" best_ip="" best_fp=""
+    for ((r=1; r<=rounds; r++)); do
+        node_stop "$conf"
+        node_start "$conf"
+        ip=$(wait_node_ip "$out_port" 60)
+        if [ -z "$ip" ]; then
+            echo -e "    round $r: ${RED}no exit IP${NC}"
+            continue
+        fi
+        fp=$(onionoo_fingerprint "$ip")
+        lat=$(node_measure_latency "$out_port")
+        [ -n "$lat" ] || lat=""
+        if [ ${#fp} -ne 40 ]; then
+            echo -e "    round $r: ${WHITE}$ip${NC}  latency=${lat:-n/a}s  ${YELLOW}(no fingerprint, skipped)${NC}"
+            continue
+        fi
+        printf '%s|%s|%s\n' "$ip" "$fp" "$lat" >> "$samples"
+        echo -e "    round $r: ${WHITE}$ip${NC}  latency=${WHITE}${lat:-n/a}s${NC}"
+        if [ -n "$lat" ] && { [ -z "$best_lat" ] || lt_than "$lat" "$best_lat"; }; then
+            best_lat="$lat"; best_ip="$ip"; best_fp="$fp"
+        fi
+    done
+
+    if [ -z "$best_fp" ]; then
+        echo -e "  ${RED}✗${NC} $code: no usable exit sampled; kept country rotation"
+        return 1
+    fi
+
+    echo -e "  ${GREEN}★${NC} $code: fastest sampled exit ${WHITE}$best_ip${NC} (${best_lat}s)"
+    cp -f "$conf" "$conf.pinbak"
+    sed -i -E "s|^ExitNodes[[:space:]].*|ExitNodes \$$best_fp|" "$conf"
+    grep -q '^StrictNodes' "$conf" || echo "StrictNodes 1" >> "$conf"
+    node_stop "$conf"; node_start "$conf"
+
+    local new_ip=$(wait_node_ip "$out_port" 120)
+    if [ -z "$new_ip" ]; then
+        mv -f "$conf.pinbak" "$conf"
+        node_stop "$conf"; node_start "$conf"
+        echo -e "  ${RED}✗${NC} $code: best relay unreachable; reverted to country rotation"
+        return 1
+    fi
+
+    local final_lat=$(node_measure_latency "$out_port")
+    echo "$new_ip" > "$ip_file"
+    {
+        echo "fingerprint=$best_fp"
+        echo "ip=$new_ip"
+        echo "latency=${final_lat:-$best_lat}"
+        echo "samples=$rounds"
+        echo "pinned_at=$(date -u +%FT%TZ)"
+    } > "$meta"
+    chown debian-tor:debian-tor "$ip_file" "$meta" 2>/dev/null || true
+    rm -f "$conf.pinbak"
+    echo -e "  ${GREEN}✓${NC} $code $name: pinned fastest relay -> ${WHITE}$new_ip${NC}  latency=${WHITE}${final_lat:-n/a}s${NC}"
+    return 0
+}
+
 pin_menu() {
     check_root
     while true; do
@@ -362,7 +457,8 @@ pin_menu() {
         [ $any -eq 0 ] && echo -e "  ${YELLOW}No installed nodes found.${NC}"
 
         echo -e "\n${BLUE} ────────────────────────────────────────────────────────${NC}"
-        echo -e "  ${GREEN}[1]${NC} ${WHITE}»${NC} Pin all rotating nodes"
+        echo -e "  ${GREEN}[1]${NC} ${WHITE}»${NC} Pin current exit of rotating nodes (fast, no benchmark)"
+        echo -e "  ${GREEN}[3]${NC} ${WHITE}»${NC} Pin the FASTEST exit relay (benchmark 5 relays)"
         echo -e "  ${YELLOW}[2]${NC} ${WHITE}»${NC} Unpin all pinned nodes (back to rotation)"
         echo -e "  ${RED}[0]${NC} ${WHITE}»${NC} Back"
         echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}\n"
@@ -376,6 +472,18 @@ pin_menu() {
                     IFS=':' read -r code name out_port <<< "${NODES[$idx]}"
                     [ -f "$BASE_DIR/node_${code}_${out_port}.conf" ] || continue
                     pin_node_exit "$code" "$name" "$out_port"
+                done
+                read -p "$(echo -e ${WHITE}"Press Enter to continue..."${NC})"
+                ;;
+            3)
+                echo ""
+                local rounds
+                read -p "$(echo -e ${CYAN}"How many relays to test per node? [5]: "${NC})" rounds
+                [[ "$rounds" =~ ^[0-9]+$ ]] && [ "$rounds" -ge 2 ] || rounds=5
+                for idx in "${ORDER[@]}"; do
+                    IFS=':' read -r code name out_port <<< "${NODES[$idx]}"
+                    [ -f "$BASE_DIR/node_${code}_${out_port}.conf" ] || continue
+                    pin_best_exit "$code" "$name" "$out_port" "$rounds"
                 done
                 read -p "$(echo -e ${WHITE}"Press Enter to continue..."${NC})"
                 ;;
