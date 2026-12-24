@@ -1,198 +1,5 @@
 #!/usr/bin/env bash
-# ==============================================================================
-#  TOR AUTOMATE ENGINE V4.5  —  ALL-IN-ONE EDITION  (single file)
-#  یک فایل، همه‌چیز: نصب پیش‌نیازها + موتور + منوی مدیریت
-#
-#  Requirements : Ubuntu 22+ | Debian 11+ | root access
-#
-#  Usage:
-#     bash bash.sh              # نصب/تعمیر خودکار + اجرای منو
-#     bash bash.sh --install    # فقط نصب (بدون منو)
-#     bash bash.sh --status     # نمایش وضعیت سیستم و نودها
-#     bash bash.sh --auto-heal  # ترمیم خودکار (برای cron)
-#     bash bash.sh --uninstall  # حذف کامل
-#     bash bash.sh --help
-# ==============================================================================
-
-APP_NAME="Tor Automate Engine"
-APP_VERSION="4.5"
-SELF_INSTALL_PATH="/usr/local/bin/tor-automate"
-# اگر فایل به صورت pipe (curl | bash) اجرا شود، از این آدرس خودش را نصب می‌کند
-SELF_URL="https://raw.githubusercontent.com/farzadqavidel/multi-location/main/bash.sh"
-CRON_FILE="/etc/cron.d/tor_automate_heal"
-INSTALL_MARKER="/etc/tor/.tor_automate_installed"
-
-# ================= BOOTSTRAP FUNCTIONS =================
-
-usage() {
-    cat <<EOF
-
-  ${APP_NAME} v${APP_VERSION} — all-in-one single file
-
-  Usage: bash bash.sh [option]
-
-    (no option)   نصب/تعمیر خودکار در اولین اجرا، سپس منوی تعاملی
-    --install     نصب پیش‌نیازها + نصب خود برنامه در ${SELF_INSTALL_PATH}
-    --status      گزارش وضعیت: پیش‌نیازها، کرون، نودهای فعال و پورت‌ها
-    --auto-heal   چک و ترمیم نودهای مرده (توسط cron هر ۳۰ دقیقه)
-    --uninstall   حذف کامل موتور، کانفیگ‌ها و کرون
-    -h, --help    همین راهنما
-    -v, --version نمایش نسخه
-
-  نصب‌شده در: ${SELF_INSTALL_PATH}   |   کرون: ${CRON_FILE}
-
-EOF
-}
-
-# بسته‌های لازم برای اجرای کامل موتور
-REQUIRED_PKGS=(tor tor-geoipdb curl jq nano openssl unzip zip cron)
-
-# آیا بسته نصب است؟ (هم با dpkg و هم با دستور اجرایی چک می‌شود)
-pkg_present() {
-    local pkg=$1
-    case "$pkg" in
-        tor)           command -v tor   >/dev/null 2>&1 ;;
-        tor-geoipdb)   dpkg -s tor-geoipdb >/dev/null 2>&1 ;;
-        curl)          command -v curl  >/dev/null 2>&1 ;;
-        jq)            command -v jq    >/dev/null 2>&1 ;;
-        nano)          command -v nano  >/dev/null 2>&1 ;;
-        openssl)       command -v openssl >/dev/null 2>&1 ;;
-        unzip)         command -v unzip >/dev/null 2>&1 ;;
-        zip)           command -v zip   >/dev/null 2>&1 ;;
-        cron)          command -v crontab >/dev/null 2>&1 || [ -d /etc/cron.d ] ;;
-        *)             command -v "$pkg" >/dev/null 2>&1 ;;
-    esac
-}
-
-# لیست بسته‌های غایب را در MISSING_PKGS می‌ریزد
-scan_deps() {
-    MISSING_PKGS=()
-    local pkg
-    for pkg in "${REQUIRED_PKGS[@]}"; do
-        pkg_present "$pkg" || MISSING_PKGS+=("$pkg")
-    done
-}
-
-# نصب پیش‌نیازها.  حالت "install" = همه را کامل نصب کن (idempotent)
-ensure_deps() {
-    local mode=${1:-install}
-    local to_install=()
-
-    if [ "$mode" == "force" ]; then
-        to_install=("${REQUIRED_PKGS[@]}")
-    else
-        scan_deps
-        to_install=("${MISSING_PKGS[@]}")
-    fi
-
-    if [ ${#to_install[@]} -eq 0 ]; then
-        echo -e "${GREEN}[+] All prerequisites are already installed.${NC}"
-        return 0
-    fi
-
-    echo -e "${YELLOW}[*] Updating package lists...${NC}"
-    DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
-
-    echo -e "${YELLOW}[*] Installing prerequisites: ${to_install[*]}${NC}"
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${to_install[@]}"
-    local rc=$?
-
-    # tor-geoipdb در بعضی مخازن همراه tor نصب نمی‌شود؛ شکست آن کشنده نیست
-    scan_deps
-    if [ ${#MISSING_PKGS[@]} -gt 0 ]; then
-        echo -e "${RED}[!] Still missing: ${MISSING_PKGS[*]}${NC}"
-        return 1
-    fi
-    echo -e "${GREEN}[+] Prerequisites installed successfully.${NC}"
-    return $rc
-}
-
-# نصب خود این فایل در مسیر سیستم (بدون نیاز به فایل دوم)
-self_install() {
-    local src="${BASH_SOURCE[0]}"
-    mkdir -p "$(dirname "$SELF_INSTALL_PATH")"
-
-    if [[ -n "$src" && -f "$src" && -r "$src" ]]; then
-        install -m 755 "$src" "$SELF_INSTALL_PATH" || {
-            echo -e "${RED}[!] Could not copy $src to $SELF_INSTALL_PATH${NC}"; return 1; }
-    else
-        # حالت pipe: فایل روی دیسک نیست، نسخه‌ی رسمی دانلود می‌شود
-        if command -v curl >/dev/null 2>&1 && curl -fsSL "$SELF_URL" -o "$SELF_INSTALL_PATH"; then
-            chmod 755 "$SELF_INSTALL_PATH"
-        else
-            echo -e "${YELLOW}[!] Self-install skipped (running from pipe and download failed).${NC}"
-            return 1
-        fi
-    fi
-    echo -e "${GREEN}[+] Installed to ${SELF_INSTALL_PATH}${NC}"
-    return 0
-}
-
-# کرون ترمیم خودکار هر ۳۰ دقیقه
-setup_cron() {
-    cat > "$CRON_FILE" <<EOF
-*/30 * * * * root ${SELF_INSTALL_PATH} --auto-heal > /dev/null 2>&1
-EOF
-    chmod 644 "$CRON_FILE"
-    systemctl enable cron  >/dev/null 2>&1 || true
-    systemctl restart cron >/dev/null 2>&1 || true
-    echo -e "${GREEN}[+] Auto-heal cron installed (${CRON_FILE}).${NC}"
-}
-
-is_installed() {
-    [ -f "$INSTALL_MARKER" ] && [ -x "$SELF_INSTALL_PATH" ] && command -v tor >/dev/null 2>&1 && command -v jq >/dev/null 2>&1
-}
-
-# گزارش وضعیت (بدون روت هم قابل اجراست)
-status_report() {
-    echo -e "${CYAN}==============================================${NC}"
-    echo -e "${WHITE} ${APP_NAME} v${APP_VERSION} — Status${NC}"
-    echo -e "${CYAN}==============================================${NC}"
-
-    if [ "$EUID" -eq 0 ]; then
-        echo -e " Root       : ${GREEN}yes${NC}"
-    else
-        echo -e " Root       : ${RED}no (نیاز به sudo)${NC}"
-    fi
-    echo -n " Installed  : "
-    is_installed && echo -e "${GREEN}yes${NC}" || echo -e "${YELLOW}no${NC}"
-
-    echo -n " Cron heal  : "
-    [ -f "$CRON_FILE" ] && echo -e "${GREEN}active${NC}" || echo -e "${YELLOW}inactive${NC}"
-
-    echo -e " Prereqs    :"
-    scan_deps
-    local pkg
-    for pkg in "${REQUIRED_PKGS[@]}"; do
-        if pkg_present "$pkg"; then
-            echo -e "   ${GREEN}●${NC} $pkg"
-        else
-            echo -e "   ${RED}○${NC} $pkg ${RED}(missing)${NC}"
-        fi
-    done
-
-    echo -e " Active nodes:"
-    local idx code name port conf found=0
-    for idx in "${ORDER[@]}"; do
-        IFS=':' read -r code name port <<< "${NODES[$idx]}"
-        conf="$BASE_DIR/node_${code}_${port}.conf"
-        if [ -f "$conf" ]; then
-            local ip="unknown"
-            local ipf="$DATA_DIR/${code}_${port}/last_ip.txt"
-            [ -f "$ipf" ] && ip=$(cat "$ipf" 2>/dev/null)
-            local state="${RED}stopped${NC}"
-            pgrep -f "node_${code}_${port}.conf" >/dev/null 2>&1 && state="${GREEN}running${NC}"
-            echo -e "   ${GREEN}●${NC} ${code} ${name} :${port}  ${state}  ${CYAN}${ip}${NC}"
-            found=1
-        fi
-    done
-    [ $found -eq 0 ] && echo -e "   ${YELLOW}(no node configured yet)${NC}"
-    echo -e "${CYAN}==============================================${NC}"
-}
-
-# ============================================================================
-#  CORE ENGINE (همان موتور اصلی پروژه)
-# ============================================================================
+# Tor Automate Engine V4.5 (PasarGuard API Edition)
 
 # ================= COLORS =================
 RED='\033[1;31m'
@@ -295,6 +102,10 @@ background_auto_heal() {
     done
     exit 0
 }
+
+if [ "$1" == "--auto-heal" ]; then
+    background_auto_heal
+fi
 
 # ================= UI FUNCTIONS =================
 
@@ -419,20 +230,23 @@ EOF
 install_engine() {
     check_root
     draw_header
-    echo -e "${YELLOW}[*] Checking & installing prerequisites (Tor, Curl, JQ, Nano, OpenSSL, Zip, Cron)...${NC}"
-    ensure_deps install || echo -e "${YELLOW}[!] Some prerequisites could not be installed.${NC}"
+    echo -e "${YELLOW}[*] Updating package lists...${NC}"
+    apt-get update -qq
+    echo -e "${YELLOW}[*] Installing prerequisites (Tor, Curl, JQ, Nano, OpenSSL, Zip, Cron)...${NC}"
+    apt-get install -y tor tor-geoipdb curl jq nano openssl unzip zip cron
     systemctl stop tor 2>/dev/null || true
     systemctl disable tor 2>/dev/null || true
     mkdir -p "$BASE_DIR"
     mkdir -p "$DATA_DIR"
     chown -R debian-tor:debian-tor "$DATA_DIR" 2>/dev/null || true
     
-    self_install || true
-    setup_cron
-    touch "$INSTALL_MARKER" 2>/dev/null || true
+    cp "$0" /usr/local/bin/tor-automate
+    chmod +x /usr/local/bin/tor-automate
+    echo "*/30 * * * * root /usr/local/bin/tor-automate --auto-heal > /dev/null 2>&1" > /etc/cron.d/tor_automate_heal
+    chmod 644 /etc/cron.d/tor_automate_heal
+    systemctl restart cron 2>/dev/null || true
     
     echo -e "${GREEN}[+] Engine & Core Tools Installed Successfully! Background Auto-Heal is Active.${NC}"
-    echo -e "${GREEN}[+] Command available: ${WHITE}tor-automate${NC}"
     sleep 3
 }
 
@@ -448,9 +262,8 @@ uninstall_engine() {
     apt-get autoremove -y
     rm -rf /etc/tor/t_sin_nodes
     rm -rf /var/lib/tor/t_sin_nodes
-    rm -f "$CRON_FILE"
-    rm -f "$SELF_INSTALL_PATH"
-    rm -f "$INSTALL_MARKER"
+    rm -f /etc/cron.d/tor_automate_heal
+    rm -f /usr/local/bin/tor-automate
     echo -e "${GREEN}[+] Uninstallation complete.${NC}"
     exit 0
 }
@@ -1175,67 +988,13 @@ panel_batch_create() {
     read -p "$(echo -e ${WHITE}"Press [Enter] to continue..."${NC})"
 }
 
-# ================= ALL-IN-ONE BOOTSTRAP / ENTRYPOINT =================
-
-# در اولین اجرا (یا اگر برنامه نصب نیست) پیش‌نیازها و خودِ فایل نصب می‌شوند
-bootstrap_interactive() {
-    is_installed && return 0
-
-    draw_header
-    echo -e "${YELLOW}[*] First run detected — preparing ${APP_NAME} v${APP_VERSION}...${NC}\n"
-
-    if [ "$EUID" -ne 0 ]; then
-        echo -e "${RED}[!] For install, please run as root: sudo bash $0${NC}"
-        echo -e "${YELLOW}    (You can still browse the menu; installation steps will fail.)${NC}\n"
-        return 0
-    fi
-
-    scan_deps
-    if [ ${#MISSING_PKGS[@]} -gt 0 ]; then
-        echo -e "${WHITE} Missing prerequisites:${NC} ${RED}${MISSING_PKGS[*]}${NC}"
-    else
-        echo -e "${WHITE} Missing prerequisites:${NC} ${GREEN}none${NC}"
-    fi
-    echo ""
-
-    local ans
-    read -p "$(echo -e ${MAGENTA}"[?] Install prerequisites + engine now? [Y/n]: "${NC})" ans
-    if [[ "$ans" =~ ^[Nn]$ ]]; then
-        echo -e "${YELLOW}[!] Skipped. Use menu option [1] later.${NC}"
-        sleep 1
-        return 0
-    fi
-
-    install_engine
-    return 0
-}
-
-main() {
-    case "${1:-}" in
-        -h|--help)        usage; exit 0 ;;
-        -v|--version)     echo "${APP_NAME} v${APP_VERSION} (all-in-one)"; exit 0 ;;
-        --auto-heal)      background_auto_heal ;;          # برای cron
-        --status)         status_report; exit 0 ;;
-        --install)
-            check_root
-            draw_header
-            install_engine
-            echo -e "${GREEN}[+] Installed. Run: ${WHITE}tor-automate${NC} or ${WHITE}bash $0${NC}"
-            exit 0 ;;
-        --uninstall)      uninstall_engine ;;              # خودش تأیید می‌گیرد
-        "")               ;;                               # حالت تعاملی
-        *)  echo -e "${RED}[!] Unknown option: $1${NC}"; usage; exit 1 ;;
-    esac
-
-    bootstrap_interactive
-
 # ================= MENU LOOP =================
 while true; do
     draw_header
-    if is_installed; then
-        echo -e "   ${WHITE}System Status:${NC} ${GREEN}Engine Ready${NC}  ${WHITE}(v${APP_VERSION} all-in-one)${NC}"
+    if command -v tor &> /dev/null && command -v jq &> /dev/null; then
+        echo -e "   ${WHITE}System Status:${NC} ${GREEN}Engine Ready${NC}"
     else
-        echo -e "   ${WHITE}System Status:${NC} ${RED}Not Ready${NC}  ${YELLOW}→ option [1] to install${NC}"
+        echo -e "   ${WHITE}System Status:${NC} ${RED}Not Ready${NC}"
     fi
     echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}"
     echo -e "  ${CYAN}[1]${NC} ${WHITE}»${NC} Install Engine & Core Tools"
@@ -1249,12 +1008,11 @@ while true; do
     echo -e "  ${CYAN}[8]${NC} ${WHITE}»${NC} Advanced Port Settings"
     echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}"
     echo -e "  ${YELLOW}[9]${NC} ${WHITE}»${NC} Panel Pasarguard Integration"
-    echo -e "  ${YELLOW}[s]${NC} ${WHITE}»${NC} System Status Report"
     echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}"
     echo -e "  ${RED}[0]${NC} ${WHITE}»${NC} Exit Program"
     echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}\n"
-
-    read -p "$(echo -e ${MAGENTA}"Enter choice [0-9,s]: "${NC})" main_choice
+    
+    read -p "$(echo -e ${MAGENTA}"Enter choice [0-9]: "${NC})" main_choice
 
     case $main_choice in
         1) install_engine ;;
@@ -1265,14 +1023,7 @@ while true; do
         6) view_active_nodes ;;
         7) edit_delete_nodes ;;
         9) check_root; panel_login ;;
-        s|S) draw_header; status_report; read -p "$(echo -e ${WHITE}"Press Enter to return..."${NC})" ;;
         0) clear; exit 0 ;;
         *) ;;
     esac
 done
-}
-
-# اجرا فقط وقتی فایل مستقیماً اجرا/pipe شود (نه وقتی source می‌شود)
-if [ -z "${BASH_SOURCE[0]}" ] || [ "${BASH_SOURCE[0]}" == "$0" ]; then
-    main "$@"
-fi
