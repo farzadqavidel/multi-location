@@ -1162,6 +1162,33 @@ def load_state(path, panel):
         raise PanelError('State belongs to another panel or is invalid; no changes made')
     return state
 
+
+def _sig(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False)
+
+def config_signature(cfg):
+    outbounds=sorted(_sig(o) for o in (cfg.get('outbounds') or []) if isinstance(o,dict))
+    rules=sorted(_sig(r) for r in ((cfg.get('routing') or {}).get('rules') or []) if isinstance(r,dict))
+    return outbounds, rules
+
+def changes_contain(actual, wanted):
+    """3x-ui normalises the template on save (ordering, extra defaults), so an
+    exact comparison is wrong. Only require our objects to be present as sent."""
+    out_idx={o.get('tag'):o for o in (actual.get('outbounds') or []) if isinstance(o,dict)}
+    for o in (wanted.get('outbounds') or []):
+        if not isinstance(o,dict): continue
+        got=out_idx.get(o.get('tag'))
+        if got is None: return False
+        if got.get('protocol')!=o.get('protocol'): return False
+        if _sig(obj(got.get('settings') or {}))!=_sig(obj(o.get('settings') or {})): return False
+    have={_sig(r) for r in ((actual.get('routing') or {}).get('rules') or []) if isinstance(r,dict)}
+    for r in ((wanted.get('routing') or {}).get('rules') or []):
+        if isinstance(r,dict) and _sig(r) not in have: return False
+    return True
+
+def changed_keys(a, b):
+    return ','.join(sorted(k for k in set(a)|set(b) if _sig(a.get(k))!=_sig(b.get(k)))) or 'none'
+
 def add_countries(panel, root, state, path, codes, nodes):
     codes=list(dict.fromkeys(codes))
     if not codes: return
@@ -1234,7 +1261,7 @@ def add_countries(panel, root, state, path, codes, nodes):
             backup_dir=os.path.join(root,'xui-backups')
             atomic(os.path.join(backup_dir,'state-'+str(time.time_ns())+'.json'),state)
         fresh,_=panel.template()
-        if fresh!=config or stable_inbounds(panel.inbounds())!=stable_inbounds(ins):
+        if config_signature(fresh)!=config_signature(config) or stable_inbounds(panel.inbounds())!=stable_inbounds(ins):
             for c,_ in plans: results[c]=('not added','panel changed during confirmation; retry')
             return
         for idx,(code,(ib,out,rule)) in enumerate(plans):
@@ -1253,11 +1280,14 @@ def add_countries(panel, root, state, path, codes, nodes):
                 atomic(path,state)
                 new=copy.deepcopy(config); new['outbounds'].append(out); new['routing']['rules'].append(rule)
                 fresh,_=panel.template()
-                if fresh!=config: raise PanelError('Xray template changed; refusing to overwrite')
+                if config_signature(fresh)!=config_signature(config): raise PanelError('Xray template changed; refusing to overwrite')
                 panel.save(new,testurl)
                 actual,_=panel.template()
-                if actual!=new: raise PanelError('Xray update not confirmed')
-                state['countries'][code]['phase']='complete';atomic(path,state);config=new
+                if not changes_contain(actual,new):
+                    raise PanelError('Xray update not confirmed (differs: '+changed_keys(actual,new)+')')
+                # 3x-ui rewrites/normalises the template on save; adopt its copy as
+                # the baseline so the next country starts from the real state.
+                state['countries'][code]['phase']='complete';atomic(path,state);config=actual
                 results[code]=('added','')
                 print('  '+color('1;32','[+]')+' '+code+' added.')
             except (PanelError,OSError,ValueError,KeyError,TypeError) as exc:
@@ -1348,18 +1378,19 @@ def del_countries(panel, root, state, path, codes):
         print('  Operation cancelled.'); return
     backup(root,config,ins)
     fresh,_=panel.template()
-    if fresh!=config or stable_inbounds(panel.inbounds())!=stable_inbounds(ins):
+    if config_signature(fresh)!=config_signature(config) or stable_inbounds(panel.inbounds())!=stable_inbounds(ins):
         raise PanelError('Panel changed during confirmation; no changes made; retry.')
     for plan in plans:
         c=plan['code']; rec=state['countries'][c]; new=copy.deepcopy(config)
         new['routing']['rules']=[r for r in new['routing']['rules'] if r not in plan['routes']]
         new['outbounds']=[o for o in new['outbounds'] if o.get('tag')!=plan['outbound']]
         fresh,_=panel.template()
-        if fresh!=config: raise PanelError('Xray template changed; refusing to overwrite.')
+        if config_signature(fresh)!=config_signature(config): raise PanelError('Xray template changed; refusing to overwrite.')
         panel.save(new,testurl)
         actual,_=panel.template()
-        if actual!=new: raise PanelError(c+': Xray update not confirmed; inspect the panel and backup.')
-        rec['phase']='route-removed'; atomic(path,state); config=new
+        if changes_contain(actual,new) is False:
+            raise PanelError(c+': Xray update not confirmed (differs: '+changed_keys(actual,new)+'); inspect the panel and backup.')
+        rec['phase']='route-removed'; atomic(path,state); config=actual
         for expected,_ in plan['inbounds']:
             now={i.get('id'):i for i in panel.inbounds()}.get(expected['id'])
             if not now or stable_inbounds([now])!=stable_inbounds([expected]):
