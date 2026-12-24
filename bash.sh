@@ -1146,12 +1146,6 @@ def delete_credentials(root):
     os.unlink(os.path.join(root, 'private', 'xui-credentials.json'))
     return True
 
-def backup(root, config, inbounds):
-    folder=os.path.join(root,'xui-backups'); os.makedirs(folder,mode=0o700,exist_ok=True)
-    path=os.path.join(folder,time.strftime('%Y%m%d-%H%M%S')+'-'+str(time.time_ns())+'.json')
-    atomic(path,{'xray':config,'inbounds':inbounds})
-    print('  ' + color('1;36', '[backup]') + ' ' + path)
-
 def fixed_nodes():
     # A country is usable when its Tor instance is configured on disk and its
     # SOCKS port answers. layout: BASE/node_<CODE>_<PORT>.conf + DATA/<CODE>_<PORT>/last_ip.txt
@@ -1228,11 +1222,15 @@ def config_signature(cfg):
     return outbounds, rules
 
 def _socks_target(settings):
-    # Only the address/port decide where traffic really goes, and the panel may
-    # reserialise the rest of the object (key order, added defaults, port type).
+    # Only the address/port decide where traffic really goes. 3x-ui lifts
+    # servers[0] into settings itself (outboundcompat.FlattenServer, required by
+    # the pinned xray-core), so both the nested and the flattened shape count.
     data=obj(settings or {})
-    servers=data.get('servers') if isinstance(data,dict) else None
-    if servers is None: return None
+    if not isinstance(data,dict): return None
+    servers=data.get('servers')
+    if servers is None:
+        if 'address' not in data and 'port' not in data: return None
+        servers=[data]
     target=[]
     for server in servers:
         if not isinstance(server,dict): return None
@@ -1330,7 +1328,7 @@ def add_countries(panel, root, state, path, codes, nodes):
                       (isinstance(r.get('inboundTag'),list) and itag in r['inboundTag'])))]
             if c in state['countries']:
                 if not isinstance(rec,dict) or rec.get('phase')!='complete':
-                    results[c]=('not added','incomplete saved state; inspect panel and backup'); continue
+                    results[c]=('not added','incomplete saved state; inspect the panel'); continue
                 exact=[r for r in related if r.get('inboundTag')==[itag] and r.get('outboundTag')==otag]
                 if (rec.get('inboundTag')==itag and rec.get('outboundTag')==otag and len(matched_in)==1
                     and len(matched_out)==1 and len(exact)==1 and matched_in[0].get('id')==rec.get('id')
@@ -1378,10 +1376,6 @@ def add_countries(panel, root, state, path, codes, nodes):
         if clean_input(input('  Type YES to confirm: ')).lower()!='yes':
             for c,_ in plans: results[c]=('not added','cancelled')
             return
-        backup(root,config,ins)
-        if stale:
-            backup_dir=os.path.join(root,'xui-backups')
-            atomic(os.path.join(backup_dir,'state-'+str(time.time_ns())+'.json'),state)
         fresh,_=panel.template()
         if config_signature(fresh)!=config_signature(config) or stable_inbounds(panel.inbounds())!=stable_inbounds(ins):
             for c,_ in plans: results[c]=('not added','panel changed during confirmation; retry')
@@ -1416,13 +1410,13 @@ def add_countries(panel, root, state, path, codes, nodes):
                 results[code]=('added','')
                 print('  '+color('1;32','[+]')+' '+code+' added.')
             except (PanelError,OSError,ValueError,KeyError,TypeError) as exc:
-                results[code]=('not added','possibly partial; inspect panel and backup: '+str(exc))
+                results[code]=('not added','possibly partial; inspect the panel: '+str(exc))
                 for later,_ in plans[idx+1:]: results[later]=('not added','stopped after uncertain panel change')
                 break
     except (PanelError,OSError,ValueError,KeyError,TypeError) as exc:
         for c in codes:
             if results[c][1] in ('not processed','awaiting confirmation'):
-                results[c]=('not added','panel or backup error: '+str(exc))
+                results[c]=('not added','panel error: '+str(exc))
     finally:
         report()
 
@@ -1492,7 +1486,7 @@ def del_countries(panel, root, state, path, codes):
     print('  [!] Listed inbounds and their routes/outbounds will be deleted.')
     print('  [!] No Delete All Clients API is called. Clients lose access through these inbounds.')
     print('  [!] 3x-ui 3.12 detaches clients; other versions may differ. Back up the panel first.')
-    print('  [!] Failure may leave partial changes; inspect the panel and backup before retrying.')
+    print('  [!] Failure may leave partial changes; inspect the panel before retrying.')
     for plan in plans:
         print('  '+plan['code']+' | outbound: '+plan['outbound']+' | routes: '+str(len(plan['routes'])))
         if not plan['inbounds']: print('    No linked inbound found; remaining managed objects/state will be removed.')
@@ -1501,7 +1495,6 @@ def del_countries(panel, root, state, path, codes):
     print('  [!] Xray may reload; this action can interrupt connected users.')
     if clean_input(input('  Type YES to confirm: ')).lower()!='yes':
         print('  Operation cancelled.'); return
-    backup(root,config,ins)
     fresh,_=panel.template()
     if config_signature(fresh)!=config_signature(config) or stable_inbounds(panel.inbounds())!=stable_inbounds(ins):
         raise PanelError('Panel changed during confirmation; no changes made; retry.')
@@ -1517,15 +1510,15 @@ def del_countries(panel, root, state, path, codes):
         if not (changes_absent(actual,removed) and changes_contain(actual,new)):
             time.sleep(2); actual,_=panel.template()
         if not (changes_absent(actual,removed) and changes_contain(actual,new)):
-            raise PanelError(c+': Xray update not confirmed; inspect the panel and backup.')
+            raise PanelError(c+': Xray update not confirmed; inspect the panel.')
         rec['phase']='route-removed'; atomic(path,state); config=actual
         for expected,_ in plan['inbounds']:
             now={i.get('id'):i for i in panel.inbounds()}.get(expected['id'])
             if not now or stable_inbounds([now])!=stable_inbounds([expected]):
-                raise PanelError(c+': inbound changed after route removal; inspect panel and backup.')
+                raise PanelError(c+': inbound changed after route removal; inspect the panel.')
             panel.delete(expected['id'])
             if any(i.get('id')==expected['id'] for i in panel.inbounds()):
-                raise PanelError(c+': inbound deletion not confirmed; inspect panel and backup.')
+                raise PanelError(c+': inbound deletion not confirmed; inspect the panel.')
         del state['countries'][c]; atomic(path,state)
         print('  '+color('1;32','[+]')+' '+c+' deleted.')
 
