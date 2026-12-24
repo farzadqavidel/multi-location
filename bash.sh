@@ -1227,23 +1227,85 @@ def config_signature(cfg):
     rules=sorted(_sig(r) for r in ((cfg.get('routing') or {}).get('rules') or []) if isinstance(r,dict))
     return outbounds, rules
 
+def _socks_target(settings):
+    # Only the address/port decide where traffic really goes, and the panel may
+    # reserialise the rest of the object (key order, added defaults, port type).
+    data=obj(settings or {})
+    servers=data.get('servers') if isinstance(data,dict) else None
+    if servers is None: return None
+    target=[]
+    for server in servers:
+        if not isinstance(server,dict): return None
+        port=server.get('port')
+        target.append((str(server.get('address','')), int(port) if str(port).isdigit() else port))
+    return target
+
+def _rule_key(rule):
+    tags=rule.get('inboundTag')
+    if isinstance(tags,str): tags=[tags]
+    elif not isinstance(tags,list): tags=[]
+    return (rule.get('type','field'), tuple(sorted(str(t) for t in tags)), str(rule.get('outboundTag','')))
+
+def _outbound_ok(got, want):
+    if not isinstance(got,dict): return False
+    if got.get('protocol')!=want.get('protocol'): return False
+    return _socks_target(got.get('settings'))==_socks_target(want.get('settings'))
+
 def changes_contain(actual, wanted):
-    """3x-ui normalises the template on save (ordering, extra defaults), so an
-    exact comparison is wrong. Only require our objects to be present as sent."""
+    """3x-ui rewrites the template on save (rule order, api rule first, extra
+    defaults, formatting), so only our own objects are checked: the outbound must
+    exist with the same protocol and SOCKS target, and the route must be present."""
+    out_idx={o.get('tag'):o for o in (actual.get('outbounds') or []) if isinstance(o,dict)}
+    for o in (wanted.get('outbounds') or []):
+        if isinstance(o,dict) and not _outbound_ok(out_idx.get(o.get('tag')),o): return False
+    have={_rule_key(r) for r in ((actual.get('routing') or {}).get('rules') or []) if isinstance(r,dict)}
+    for r in ((wanted.get('routing') or {}).get('rules') or []):
+        if isinstance(r,dict) and _rule_key(r) not in have: return False
+    return True
+
+def changes_absent(actual, removed):
+    # A deletion is confirmed only when our objects are really gone.
+    tags={o.get('tag') for o in (removed.get('outbounds') or []) if isinstance(o,dict)}
+    if any(o.get('tag') in tags for o in (actual.get('outbounds') or []) if isinstance(o,dict)): return False
+    have={_rule_key(r) for r in ((actual.get('routing') or {}).get('rules') or []) if isinstance(r,dict)}
+    for r in ((removed.get('routing') or {}).get('rules') or []):
+        if isinstance(r,dict) and _rule_key(r) in have: return False
+    return True
+
+def describe_gap(actual, wanted):
+    problems=[]
     out_idx={o.get('tag'):o for o in (actual.get('outbounds') or []) if isinstance(o,dict)}
     for o in (wanted.get('outbounds') or []):
         if not isinstance(o,dict): continue
         got=out_idx.get(o.get('tag'))
-        if got is None: return False
-        if got.get('protocol')!=o.get('protocol'): return False
-        if _sig(obj(got.get('settings') or {}))!=_sig(obj(o.get('settings') or {})): return False
-    have={_sig(r) for r in ((actual.get('routing') or {}).get('rules') or []) if isinstance(r,dict)}
+        if got is None: problems.append('outbound '+str(o.get('tag'))+' is missing in the panel')
+        elif not _outbound_ok(got,o): problems.append('outbound '+str(o.get('tag'))+' is '+_sig(got)[:160])
+    have={_rule_key(r) for r in ((actual.get('routing') or {}).get('rules') or []) if isinstance(r,dict)}
     for r in ((wanted.get('routing') or {}).get('rules') or []):
-        if isinstance(r,dict) and _sig(r) not in have: return False
-    return True
+        if isinstance(r,dict) and _rule_key(r) not in have:
+            problems.append('rule '+str(r.get('inboundTag'))+' -> '+str(r.get('outboundTag'))+' is missing in the panel')
+    return '; '.join(problems) or 'no difference found'
 
-def changed_keys(a, b):
-    return ','.join(sorted(k for k in set(a)|set(b) if _sig(a.get(k))!=_sig(b.get(k)))) or 'none'
+def adoptable(config, ins, code, otag, nodes):
+    """Objects with our exact shape but no saved state come from a run that was
+    interrupted after the panel committed the write. Adopt them instead of
+    refusing, so those countries can be used without touching the panel."""
+    outs=[o for o in config['outbounds'] if o.get('tag')==otag]
+    if len(outs)!=1 or outs[0].get('protocol')!='socks': return None
+    if _socks_target(outs[0].get('settings'))!=[('127.0.0.1',int(nodes[code]['port']))]: return None
+    rules=[r for r in config['routing']['rules'] if r.get('outboundTag')==otag]
+    if len(rules)!=1: return None
+    rule=rules[0]
+    if set(rule)-{'type','inboundTag','outboundTag'} or rule.get('type','field')!='field': return None
+    tags=rule.get('inboundTag')
+    if not isinstance(tags,list) or len(tags)!=1 or not isinstance(tags[0],str) or not tags[0]: return None
+    found=[i for i in ins if i.get('tag')==tags[0]]
+    if len(found)!=1: return None
+    inbound=found[0]
+    if not isinstance(inbound.get('id'),int) or not isinstance(inbound.get('port'),int): return None
+    settings=obj(inbound.get('settings') or {})
+    if not isinstance(settings,dict) or settings.get('clients'): return None
+    return {'id':inbound['id'],'inboundTag':tags[0],'outboundTag':otag,'port':inbound['port'],'phase':'complete'}
 
 def add_countries(panel, root, state, path, codes, nodes):
     codes=list(dict.fromkeys(codes))
@@ -1282,7 +1344,11 @@ def add_countries(panel, root, state, path, codes, nodes):
                     stale[c]=copy.deepcopy(rec); new_codes.append(c); continue
                 results[c]=('not added','existing objects or saved state differ; review required'); continue
             if matched_in or matched_out or related:
-                results[c]=('not added','conflicting unmanaged tag or route; review required'); continue
+                adopted=adoptable(config,ins,c,otag,nodes)
+                if adopted is None:
+                    results[c]=('not added','conflicting unmanaged tag or route; review required'); continue
+                state['countries'][c]=adopted; atomic(path,state)
+                results[c]=('already exists','adopted the objects an interrupted run left behind'); continue
             new_codes.append(c)
         already=[c for c in codes if results[c][0]=='already exists']
         if already: print('  '+color('1;36','[i]')+' Already managed; skipping: '+', '.join(already))
@@ -1338,9 +1404,12 @@ def add_countries(panel, root, state, path, codes, nodes):
                 fresh,_=panel.template()
                 if config_signature(fresh)!=config_signature(config): raise PanelError('Xray template changed; refusing to overwrite')
                 panel.save(new,testurl)
+                added={'outbounds':[out],'routing':{'rules':[rule]}}
                 actual,_=panel.template()
-                if not changes_contain(actual,new):
-                    raise PanelError('Xray update not confirmed (differs: '+changed_keys(actual,new)+')')
+                if not changes_contain(actual,added):
+                    time.sleep(2); actual,_=panel.template()
+                if not changes_contain(actual,added):
+                    raise PanelError('Xray update not confirmed: '+describe_gap(actual,added))
                 # 3x-ui rewrites/normalises the template on save; adopt its copy as
                 # the baseline so the next country starts from the real state.
                 state['countries'][code]['phase']='complete';atomic(path,state);config=actual
@@ -1443,9 +1512,12 @@ def del_countries(panel, root, state, path, codes):
         fresh,_=panel.template()
         if config_signature(fresh)!=config_signature(config): raise PanelError('Xray template changed; refusing to overwrite.')
         panel.save(new,testurl)
+        removed={'outbounds':[o for o in config['outbounds'] if o.get('tag')==plan['outbound']],'routing':{'rules':plan['routes']}}
         actual,_=panel.template()
-        if changes_contain(actual,new) is False:
-            raise PanelError(c+': Xray update not confirmed (differs: '+changed_keys(actual,new)+'); inspect the panel and backup.')
+        if not (changes_absent(actual,removed) and changes_contain(actual,new)):
+            time.sleep(2); actual,_=panel.template()
+        if not (changes_absent(actual,removed) and changes_contain(actual,new)):
+            raise PanelError(c+': Xray update not confirmed; inspect the panel and backup.')
         rec['phase']='route-removed'; atomic(path,state); config=actual
         for expected,_ in plan['inbounds']:
             now={i.get('id'):i for i in panel.inbounds()}.get(expected['id'])
