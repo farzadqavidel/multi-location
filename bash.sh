@@ -714,8 +714,8 @@ pin_node_impl() (
         return 1
     }
     log "Bootstrapping one isolated discovery Tor for ${code} - ${name} ..."
-    optimizer_temp_start "$tmp" "$probeport" "$discovery_line" || {
-        err "$code: isolated Tor bootstrap failed; no live node was changed."
+    optimizer_temp_start_discovery "$tmp" "$probeport" "$code" "$discovery_line" || {
+        err "$code: isolated Tor bootstrap failed after country-based fallback; no live node was changed."
         return 1
     }
     ranked=$(choose_best_exit "$code" "$probeport") || return 1
@@ -2238,6 +2238,23 @@ optimizer_metrics() {
     jq -c '{latency:map(.latency),throughput:map(.throughput)}' <<< "$result"
 }
 
+optimizer_temp_diagnostics() {
+    local dir=$1
+    warn "Temporary Tor diagnostics for $dir:"
+    if [ -s "$dir/start.log" ]; then
+        echo "--- start.log (last 30 lines) ---" >&2
+        tail -n 30 "$dir/start.log" >&2
+    fi
+    if [ -s "$dir/data/notices.log" ]; then
+        echo "--- notices.log (last 30 lines) ---" >&2
+        tail -n 30 "$dir/data/notices.log" >&2
+    fi
+    if [ ! -s "$dir/start.log" ] && [ ! -s "$dir/data/notices.log" ]; then
+        warn "No Tor log output was found."
+    fi
+    return 0
+}
+
 optimizer_temp_start() {
     local dir=$1 port=$2 line=$3 user conf
     user=$(tor_user); conf="$dir/torrc"
@@ -2247,9 +2264,41 @@ optimizer_temp_start() {
     chown -R "$user:$user" "$dir" || return 1
     # Root opens the diagnostic log intentionally.
     # shellcheck disable=SC2024
-    sudo -u "$user" tor -f "$conf" 9>&- > "$dir/start.log" 2>&1 || return 1
-    [ -s "$dir/tor.pid" ] || return 1
-    ( PROBE_TIMEOUT=10; wait_socks "$port" 60 )
+    if ! sudo -u "$user" tor -f "$conf" 9>&- > "$dir/start.log" 2>&1; then
+        optimizer_temp_diagnostics "$dir"
+        return 1
+    fi
+    if [ ! -s "$dir/tor.pid" ]; then
+        optimizer_temp_diagnostics "$dir"
+        return 1
+    fi
+    if ! ( PROBE_TIMEOUT=10; wait_socks "$port" "${TOR_BOOTSTRAP_TIMEOUT:-90}" ); then
+        optimizer_temp_diagnostics "$dir"
+        return 1
+    fi
+    return 0
+}
+
+# A restricted fingerprint list is useful for quality, but it can make
+# bootstrap fail when the country has very few eligible relays. Retry once
+# with ordinary country routing; all candidates are still filtered afterward.
+optimizer_temp_start_discovery() {
+    local dir=$1 port=$2 code=$3 restricted=$4
+    if optimizer_temp_start "$dir" "$port" "$restricted"; then
+        return 0
+    fi
+    warn "$code: restricted discovery Tor failed; retrying with country-based routing..."
+    # Do not remove a possibly running Tor process unless its pid is known.
+    if [ ! -s "$dir/tor.pid" ]; then
+        err "$code: no temporary Tor pid was created; cannot safely retry."
+        return 1
+    fi
+    if ! optimizer_temp_stop "$dir"; then
+        err "$code: could not stop failed temporary Tor; files retained at $dir"
+        return 1
+    fi
+    rm -rf "$dir/data" "$dir/tor.pid" "$dir/torrc" "$dir/start.log"
+    optimizer_temp_start "$dir" "$port" "ExitNodes {${code,,}}"
 }
 
 optimizer_temp_stop() {
@@ -2449,7 +2498,7 @@ optimize_one() (
     probeport=$(optimizer_free_port) || return 1
     discovery_line=$(discovery_exit_line "$code") || { warn "$code: no eligible discovery relays"; return 1; }
     log "$code: discovering alternatives with one isolated Tor process..."
-    optimizer_temp_start "$tmp" "$probeport" "$discovery_line" || { warn "$code: isolated Tor bootstrap failed"; return 1; }
+    optimizer_temp_start_discovery "$tmp" "$probeport" "$code" "$discovery_line" || { warn "$code: isolated Tor bootstrap failed after country-based fallback"; return 1; }
     ranked=$(choose_best_exit "$code" "$probeport") || return 1
     alternatives=$(awk -F'\t' -v old="$oldip" -v oldfp="$oldfps" \
         'NF >= 9 && $2 != old && $3 != oldfp {print}' <<< "$ranked")
