@@ -65,10 +65,10 @@ ALL,!FR,!US همهٔ نودهای موجود به‌جز فرانسه و آمر�
 ### انتخاب relay و بهینه‌سازی سرعت
 
 - فهرست Onionoo قبل از نمونه‌گیری فیلتر می‌شود: فقط relayهای running و Exit با پرچم‌های Fast و Stable؛ BadExit حذف است و اولویت با consensus weight، bandwidth و سابقهٔ relay است.
-- discovery روی یک Tor ایزوله با لیست fingerprintهای eligible و diversity-aware انجام می‌شود. پرونده‌های latency سبک روی همان Tor reuse می‌شوند و فقط finalistهای محدود با دانلود واقعی deep-test می‌شوند؛ بنابراین نیازی به bootstrapping جداگانه برای هر candidate نیست.
+- discovery روی یک Tor ایزوله با لیست fingerprintهای eligible و diversity-aware انجام می‌شود. پوشهٔ دادهٔ هر کشور برای reuse کردن descriptor و guardهای Tor نگه داشته می‌شود و نمونه‌برداری سبک بعد از رسیدن به IPهای distinct کافی یا رسیدن به حد توقف متوقف می‌شود. فقط finalistهای محدود با دانلود واقعی deep-test می‌شوند؛ بنابراین نیازی به bootstrapping جداگانه برای هر candidate نیست.
 - امتیاز نهایی latency، throughput، ریسک، bandwidth، پایداری و diversity شبکه‌ها را در نظر می‌گیرد. حد ریسک `RISK_MAX` و تنوع `/24` و `/16` در انتخاب نهایی اعمال می‌شود.
 - latency واقعی Tor به دلیل مسیر سه‌جهشی معمولاً از ping دیتاسنتری کمتر نخواهد بود؛ هدف انتخاب سریع‌ترین و پایدارترین exit موجود است، نه تضمین ping دیتاسنتری.
-- `PROBE_SAMPLES`، `LIGHTWEIGHT_PROBES` و `SPEED_SEARCH_CANDIDATES` قابل تنظیم هستند و در `settings.conf` ذخیره می‌شوند.
+- `PROBE_SAMPLES`، `PROBE_STOP_UNIQUE`، `PROBE_STALL_LIMIT`، `LIGHTWEIGHT_PROBES` و `SPEED_SEARCH_CANDIDATES` قابل تنظیم هستند و در `settings.conf` ذخیره می‌شوند.
 
 ## دستورات
 

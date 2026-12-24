@@ -68,8 +68,10 @@ SOCKS_BIND="${SOCKS_BIND:-127.0.0.1}"
 PIN_MODE="${PIN_MODE:-fixed}"          # fixed = yek relay-e sabet | pool = chand relay
 PIN_POOL_SIZE="${PIN_POOL_SIZE:-1}"    # dar mode-e fixed = 1, dar mode-e pool = 2..4
 SPEED_SEARCH_CANDIDATES="${SPEED_SEARCH_CANDIDATES:-2}"  # Deep-test finalists (1..6; small fallback window)
-PROBE_SAMPLES="${PROBE_SAMPLES:-12}"   # Initial eligible exits to sample
+PROBE_SAMPLES="${PROBE_SAMPLES:-12}"   # Maximum initial probes; stops early with enough unique IPs
 LIGHTWEIGHT_PROBES="${LIGHTWEIGHT_PROBES:-5}" # Probes on one reused Tor before deep tests
+PROBE_STOP_UNIQUE="${PROBE_STOP_UNIQUE:-2}" # Stop sampling after this many distinct observed IPs
+PROBE_STALL_LIMIT="${PROBE_STALL_LIMIT:-3}" # Stop after this many probes with no new distinct IP
 RISK_MAX="${RISK_MAX:-50}"             # had-e ghabool-e risk (0..100, kamtar = behtar)
 CANDIDATES="${CANDIDATES:-40}"         # chand relay az Onionoo barresi beshavad
 MAX_CIRCUIT_DIRTINESS="${MAX_CIRCUIT_DIRTINESS:-43200}"
@@ -150,6 +152,8 @@ load_settings() {
     [[ "$RISK_MAX" =~ ^[0-9]+$ ]] || RISK_MAX=50
     [ "$RISK_MAX" -gt 100 ] && RISK_MAX=100
     [[ "$PROBE_SAMPLES" =~ ^[1-9][0-9]*$ ]] || PROBE_SAMPLES=12
+    [[ "$PROBE_STOP_UNIQUE" =~ ^[1-9][0-9]*$ ]] || PROBE_STOP_UNIQUE=2
+    [[ "$PROBE_STALL_LIMIT" =~ ^[1-9][0-9]*$ ]] || PROBE_STALL_LIMIT=3
     [[ "$CANDIDATES" =~ ^[1-9][0-9]*$ ]] || CANDIDATES=40
     [ "$CANDIDATES" -gt 200 ] && CANDIDATES=200
     [[ "$SPEED_SEARCH_CANDIDATES" =~ ^[1-6]$ ]] || SPEED_SEARCH_CANDIDATES=2
@@ -167,6 +171,8 @@ save_settings() {
         echo "PIN_POOL_SIZE=$PIN_POOL_SIZE"
         echo "RISK_MAX=$RISK_MAX"
         echo "PROBE_SAMPLES=$PROBE_SAMPLES"
+        echo "PROBE_STOP_UNIQUE=$PROBE_STOP_UNIQUE"
+        echo "PROBE_STALL_LIMIT=$PROBE_STALL_LIMIT"
         echo "CANDIDATES=$CANDIDATES"
         echo "SPEED_SEARCH_CANDIDATES=$SPEED_SEARCH_CANDIDATES"
         echo "LIGHTWEIGHT_PROBES=$LIGHTWEIGHT_PROBES"
@@ -368,6 +374,7 @@ stop_node() {
 
 render_torrc() {
     local port=$1 exitline=$2 bind=$3 datadir=$4
+    local logfile=${5:-$datadir/notices.log}
     cat <<EOF
 SocksPort $bind:$port IsolateSOCKSAuth
 DataDirectory $datadir
@@ -376,7 +383,7 @@ StrictNodes 1
 MaxCircuitDirtiness $MAX_CIRCUIT_DIRTINESS
 ClientUseIPv4 1
 ClientUseIPv6 0
-Log notice file $datadir/notices.log
+Log notice file $logfile
 RunAsDaemon 1
 EOF
 }
@@ -472,11 +479,33 @@ probe_route_latency() {
 # ================= EXIT SELECTION =================
 # Raw observations are kept separate so the ranker can take a median per exit.
 sample_exit_observations() {
-    local port=$1 n=${2:-10} i
+    local port=$1 n=${2:-10} i unique observations observation
+    local last_unique=0 stale=0
     [[ "$n" =~ ^[1-9][0-9]*$ ]] || return 1
+    observations=$(mktemp) || return 1
+    # Reference-style early exit: keep sampling until enough distinct exits
+    # are observed. A bounded stall limit also covers countries with one exit.
+    local wanted=${PROBE_STOP_UNIQUE:-2} stall_limit=${PROBE_STALL_LIMIT:-3}
+    [[ "$wanted" =~ ^[1-9][0-9]*$ ]] || wanted=2
+    [[ "$stall_limit" =~ ^[1-9][0-9]*$ ]] || stall_limit=3
+    [ "$wanted" -le "$n" ] || wanted=$n
     for i in $(seq 1 "$n"); do
-        probe_route_latency "$port" 2>/dev/null || true
+        observation=$(probe_route_latency "$port" 2>/dev/null) || observation=''
+        if [ -n "$observation" ]; then
+            printf '%s\n' "$observation" >> "$observations"
+        fi
+        unique=$(awk -F'\t' '!seen[$1]++ {n++} END {print n+0}' "$observations")
+        if [ "$unique" -gt "$last_unique" ]; then
+            last_unique=$unique
+            stale=0
+        elif [ -n "$observation" ]; then
+            stale=$((stale + 1))
+        fi
+        [ "$unique" -ge "$wanted" ] && break
+        [ "$stale" -lt "$stall_limit" ] || break
     done
+    cat "$observations"
+    rm -f "$observations"
 }
 
 # chand exit-e vaghe'i sample mikonad: "ip<TAB>latency_ms" (unique IPs)
@@ -702,9 +731,11 @@ verify_fixed() {
 # pin_node: isolated discovery -> bounded deep tests -> pin -> verify -> state
 pin_node_impl() (
     local code=$1 name=$2 port=$3 fps ip risk score nick ranked best line chosen best_fp
-    local conf datadir tmp probeport discovery_line
+    local conf datadir tmp probeport discovery_line discovery_data
     conf=$(node_conf "$code" "$port"); datadir=$(node_datadir "$code" "$port")
     mkdir -p "$datadir" "$BASE_DIR" || return 1
+    discovery_data="$CACHE_DIR/discovery_${code}"
+    mkdir -p "$discovery_data" || return 1
     tmp=$(mktemp -d) || return 1
     probeport=$(optimizer_free_port) || { rm -rf "$tmp"; return 1; }
     trap 'if optimizer_temp_stop "$tmp"; then rm -rf "$tmp"; else warn "Temporary Tor files retained at $tmp"; fi' EXIT
@@ -714,7 +745,7 @@ pin_node_impl() (
         return 1
     }
     log "Bootstrapping one isolated discovery Tor for ${code} - ${name} ..."
-    optimizer_temp_start_discovery "$tmp" "$probeport" "$code" "$discovery_line" || {
+    optimizer_temp_start_discovery "$tmp" "$probeport" "$code" "$discovery_line" "$discovery_data" || {
         err "$code: isolated Tor bootstrap failed after country-based fallback; no live node was changed."
         return 1
     }
@@ -890,14 +921,69 @@ draw_header() {
     echo ""
 }
 
+draw_progress_frame() {
+    local text=$1 percent=${2:-0} j filled
+    [[ "$percent" =~ ^[0-9]+$ ]] || percent=0
+    [ "$percent" -le 100 ] || percent=100
+    filled=$((percent * 20 / 100))
+    printf "\r${CYAN}[*] %-40s ${MAGENTA}[${GREEN}" "$text"
+    for ((j=1; j<=20; j++)); do
+        if [ "$j" -le "$filled" ]; then printf "█"; else printf " "; fi
+    done
+    printf "${MAGENTA}] ${YELLOW}%3d%%${NC}\033[K" "$percent"
+}
+
+bootstrap_percent() {
+    local logfile=$1
+    [ -s "$logfile" ] || { echo 0; return 0; }
+    awk '
+        /Bootstrapped [0-9]+%/ {
+            line=$0
+            sub(/^.*Bootstrapped /, "", line)
+            sub(/%.*$/, "", line)
+            if (line ~ /^[0-9]+$/) value=line
+        }
+        END { print (value == "" ? 0 : value) }
+    ' "$logfile"
+}
+
+# Interactive temporary-Tor startup uses the reference-style bar, but the
+# percentage comes from Tor's own bootstrap log rather than a fake timer.
+wait_socks_with_progress() (
+    local port=$1 timeout=${2:-90} logfile=$3 remaining probe_limit percent=0
+    SECONDS=0
+    [[ "$timeout" =~ ^[1-9][0-9]*$ ]] || return 1
+    [ -n "$logfile" ] || logfile=/dev/null
+    while [ "$SECONDS" -lt "$timeout" ]; do
+        percent=$(bootstrap_percent "$logfile")
+        draw_progress_frame "Bootstrapping Tor connection" "$percent"
+        remaining=$((timeout - SECONDS))
+        probe_limit=3
+        [ "$probe_limit" -le "$remaining" ] || probe_limit=$remaining
+        [ "$probe_limit" -ge 1 ] || break
+        if PROBE_TIMEOUT=$probe_limit probe_through "$port" > /dev/null 2>&1; then
+            draw_progress_frame "Bootstrapping Tor connection" 100
+            echo ""
+            return 0
+        fi
+        sleep 1
+    done
+    percent=$(bootstrap_percent "$logfile")
+    draw_progress_frame "Bootstrapping Tor connection" "$percent"
+    echo ""
+    return 1
+)
+
 draw_progress() {
-    local text=$1 i j
+    local text=$1 percent=${2:-} i
+    if [ -n "$percent" ]; then
+        draw_progress_frame "$text" "$percent"
+        echo ""
+        return 0
+    fi
+    # Compatibility animation for callers that only want the visual effect.
     for ((i=1; i<=20; i++)); do
-        local percent=$((i * 5))
-        printf "\r${CYAN}[*] %-40s ${MAGENTA}[${GREEN}" "$text"
-        for ((j=1; j<=i; j++)); do printf "█"; done
-        for ((j=i+1; j<=20; j++)); do printf " "; done
-        printf "${MAGENTA}] ${YELLOW}%3d%%${NC}" "$percent"
+        draw_progress_frame "$text" "$((i * 5))"
         sleep 0.05
     done
     echo ""
@@ -2240,40 +2326,51 @@ optimizer_metrics() {
 
 optimizer_temp_diagnostics() {
     local dir=$1
+    local data_dir=${2:-$dir/data} shown=0
     warn "Temporary Tor diagnostics for $dir:"
     if [ -s "$dir/start.log" ]; then
         echo "--- start.log (last 30 lines) ---" >&2
         tail -n 30 "$dir/start.log" >&2
+        shown=1
     fi
-    if [ -s "$dir/data/notices.log" ]; then
+    if [ -s "$dir/tor.log" ]; then
+        echo "--- tor.log (last 30 lines) ---" >&2
+        tail -n 30 "$dir/tor.log" >&2
+        shown=1
+    elif [ -s "$data_dir/notices.log" ]; then
         echo "--- notices.log (last 30 lines) ---" >&2
-        tail -n 30 "$dir/data/notices.log" >&2
+        tail -n 30 "$data_dir/notices.log" >&2
+        shown=1
     fi
-    if [ ! -s "$dir/start.log" ] && [ ! -s "$dir/data/notices.log" ]; then
-        warn "No Tor log output was found."
-    fi
+    [ "$shown" -eq 1 ] || warn "No Tor log output was found."
     return 0
 }
 
 optimizer_temp_start() {
-    local dir=$1 port=$2 line=$3 user conf
+    local dir=$1 port=$2 line=$3
+    local data_dir=${4:-$dir/data} user conf logfile=$dir/tor.log
     user=$(tor_user); conf="$dir/torrc"
-    mkdir -p "$dir/data" || return 1
-    render_torrc "$port" "$line" 127.0.0.1 "$dir/data" > "$conf" || return 1
+    mkdir -p "$dir" "$data_dir" || return 1
+    render_torrc "$port" "$line" 127.0.0.1 "$data_dir" "$logfile" > "$conf" || return 1
     echo "PidFile $dir/tor.pid" >> "$conf"
-    chown -R "$user:$user" "$dir" || return 1
+    chown -R "$user:$user" "$dir" "$data_dir" || return 1
     # Root opens the diagnostic log intentionally.
     # shellcheck disable=SC2024
     if ! sudo -u "$user" tor -f "$conf" 9>&- > "$dir/start.log" 2>&1; then
-        optimizer_temp_diagnostics "$dir"
+        optimizer_temp_diagnostics "$dir" "$data_dir"
         return 1
     fi
     if [ ! -s "$dir/tor.pid" ]; then
-        optimizer_temp_diagnostics "$dir"
+        optimizer_temp_diagnostics "$dir" "$data_dir"
         return 1
     fi
-    if ! ( PROBE_TIMEOUT=10; wait_socks "$port" "${TOR_BOOTSTRAP_TIMEOUT:-90}" ); then
-        optimizer_temp_diagnostics "$dir"
+    if [ -t 1 ] && [ -t 2 ]; then
+        if ! ( PROBE_TIMEOUT=3; wait_socks_with_progress "$port" "${TOR_BOOTSTRAP_TIMEOUT:-90}" "$logfile" ); then
+            optimizer_temp_diagnostics "$dir" "$data_dir"
+            return 1
+        fi
+    elif ! ( PROBE_TIMEOUT=10; wait_socks "$port" "${TOR_BOOTSTRAP_TIMEOUT:-90}" ); then
+        optimizer_temp_diagnostics "$dir" "$data_dir"
         return 1
     fi
     return 0
@@ -2282,9 +2379,12 @@ optimizer_temp_start() {
 # A restricted fingerprint list is useful for quality, but it can make
 # bootstrap fail when the country has very few eligible relays. Retry once
 # with ordinary country routing; all candidates are still filtered afterward.
+# The data directory is deliberately persistent: cached guards/descriptors
+# make subsequent bootstraps much faster than a fresh mktemp directory.
 optimizer_temp_start_discovery() {
     local dir=$1 port=$2 code=$3 restricted=$4
-    if optimizer_temp_start "$dir" "$port" "$restricted"; then
+    local data_dir=${5:-$dir/data}
+    if optimizer_temp_start "$dir" "$port" "$restricted" "$data_dir"; then
         return 0
     fi
     warn "$code: restricted discovery Tor failed; retrying with country-based routing..."
@@ -2297,8 +2397,8 @@ optimizer_temp_start_discovery() {
         err "$code: could not stop failed temporary Tor; files retained at $dir"
         return 1
     fi
-    rm -rf "$dir/data" "$dir/tor.pid" "$dir/torrc" "$dir/start.log"
-    optimizer_temp_start "$dir" "$port" "ExitNodes {${code,,}}"
+    rm -f "$dir/tor.pid" "$dir/torrc" "$dir/start.log" "$dir/tor.log"
+    optimizer_temp_start "$dir" "$port" "ExitNodes {${code,,}}" "$data_dir"
 }
 
 optimizer_temp_stop() {
@@ -2479,7 +2579,7 @@ optimizer_restore() {
 optimize_one() (
     local code=$1 name=$2 port=$3 conf state oldip oldfps oldhash tmp probeport
     local base_metrics ranked alternatives candidate fp risk candlat nick cw up net24
-    local new_metrics line oldrisk newscore backup metrics_file metrics_row speed medianlat discovery_line
+    local new_metrics line oldrisk newscore backup metrics_file metrics_row speed medianlat discovery_line discovery_data
     conf=$(node_conf "$code" "$port"); state=$(node_state "$code" "$port")
     [ -f "$conf" ] && [ -s "$state" ] || return 1
     oldip=$(state_get "$code" "$port" exit_ip) || return 1
@@ -2492,13 +2592,15 @@ optimize_one() (
     # Use the same payload size as the deep-tested candidate for a fair comparison.
     base_metrics=$(optimizer_metrics "$port" 1048576) || { warn "$code: current speed measurement failed"; return 1; }
 
+    discovery_data="$CACHE_DIR/discovery_${code}"
+    mkdir -p "$discovery_data" || return 1
     tmp=$(mktemp -d) || return 1
     metrics_file=$(mktemp) || { rm -rf "$tmp"; return 1; }
     trap 'if optimizer_temp_stop "$tmp"; then rm -rf "$tmp"; else warn "Temporary Tor files retained at $tmp"; fi; rm -f "$metrics_file"' EXIT
     probeport=$(optimizer_free_port) || return 1
     discovery_line=$(discovery_exit_line "$code") || { warn "$code: no eligible discovery relays"; return 1; }
     log "$code: discovering alternatives with one isolated Tor process..."
-    optimizer_temp_start_discovery "$tmp" "$probeport" "$code" "$discovery_line" || { warn "$code: isolated Tor bootstrap failed after country-based fallback"; return 1; }
+    optimizer_temp_start_discovery "$tmp" "$probeport" "$code" "$discovery_line" "$discovery_data" || { warn "$code: isolated Tor bootstrap failed after country-based fallback"; return 1; }
     ranked=$(choose_best_exit "$code" "$probeport") || return 1
     alternatives=$(awk -F'\t' -v old="$oldip" -v oldfp="$oldfps" \
         'NF >= 9 && $2 != old && $3 != oldfp {print}' <<< "$ranked")
