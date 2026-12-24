@@ -199,7 +199,12 @@ EOF
                 
                 # Accept IP
                 echo "$public_ip" > "$ip_file"
-                echo -e "${GREEN}[+] Online -> ${WHITE}$code - $name ${GREEN}($public_ip)${NC}\n"
+                echo -e "${GREEN}[+] Online -> ${WHITE}$code - $name ${GREEN}($public_ip)${NC}"
+                # Lock the exit relay so this IP is the one websites/configs see.
+                if [ "$PIN_EXIT_ON_DEPLOY" == "1" ]; then
+                    pin_node_exit "$code" "$name" "$out_port"
+                fi
+                echo ""
                 return 0
             else
                 clean_attempts=$((clean_attempts+1))
@@ -224,6 +229,168 @@ EOF
     done
     
     echo -e "${RED}[-] Setup failed or Country restricted for $code - $name (Could not connect to Tor)${NC}\n"
+}
+
+# ================= EXIT IP PINNING =================
+# Tor picks a random exit relay inside the selected country for every circuit,
+# so the IP a website sees may differ from the IP stored for the node.
+# Pinning rewrites the node's torrc to "ExitNodes $FINGERPRINT" so the exit
+# relay - and therefore the IP - stays exactly the one that was measured.
+
+ONIONOO_URL="${ONIONOO_URL:-https://onionoo.torproject.org/details}"
+PIN_EXIT_ON_DEPLOY="${PIN_EXIT_ON_DEPLOY:-1}"
+
+node_probe_ip() {
+    curl -s --socks5-hostname "127.0.0.1:$1" https://api.ipify.org --max-time 15 2>/dev/null | tr -d '\0' | head -c 64
+}
+
+# fingerprint of the relay that currently answers on this exit IP
+onionoo_fingerprint() {
+    local ip=$1
+    [ -n "$ip" ] || return 1
+    curl -s "$ONIONOO_URL?type=relay&search=$ip" --max-time 20 2>/dev/null \
+        | jq -r --arg ip "$ip" \
+            '(.relays // []) | map(select(((.exit_addresses // []) | index($ip)) != null)) | .[0].fingerprint // empty' 2>/dev/null
+}
+
+node_stop()  { pkill -f "$(basename "$1")" 2>/dev/null || true; sleep 2; }
+node_start() { sudo -u debian-tor tor -f "$1" >/dev/null 2>&1 & }
+
+# wait for the SOCKS port and print the exit IP ($1=port $2=seconds)
+wait_node_ip() {
+    local port=$1 left=$2 ip=""
+    while [ "$left" -gt 0 ]; do
+        ip=$(node_probe_ip "$port")
+        if [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "$ip"; return 0; fi
+        sleep 3; left=$((left-3))
+    done
+    return 1
+}
+
+node_is_pinned() {
+    grep -qE '^ExitNodes[[:space:]]+\$[A-Fa-f0-9]{40}[[:space:]]*$' "$1" 2>/dev/null
+}
+
+# pin_node_exit CODE NAME PORT -> 0 when pinned (now or before), 1 otherwise
+pin_node_exit() {
+    local code=$1 name=$2 out_port=$3
+    local conf="$BASE_DIR/node_${code}_${out_port}.conf"
+    local data="$DATA_DIR/${code}_${out_port}"
+    local ip_file="$data/last_ip.txt" meta="$data/exit_pin.txt"
+
+    [ -f "$conf" ] || { echo -e "  ${RED}✗${NC} $code: config not found"; return 1; }
+
+    if node_is_pinned "$conf"; then
+        local cur_fp=$(grep '^ExitNodes' "$conf" | grep -oE '[A-Fa-f0-9]{40}')
+        echo -e "  ${GREEN}●${NC} $code $name: already pinned (${cur_fp:0:12}...) ip=${WHITE}$(cat "$ip_file" 2>/dev/null)${NC}"
+        return 0
+    fi
+
+    local ip=$(cat "$ip_file" 2>/dev/null)
+    if ! [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        ip=$(wait_node_ip "$out_port" 30) || { echo -e "  ${RED}✗${NC} $code: no live exit IP"; return 1; }
+    fi
+
+    local fp=$(onionoo_fingerprint "$ip")
+    if [ ${#fp} -ne 40 ]; then
+        echo -e "  ${RED}✗${NC} $code: relay of $ip not found in Onionoo; kept country rotation"
+        return 1
+    fi
+
+    echo -e "  ${CYAN}[*]${NC} $code $name: pinning relay ${fp:0:12}... for $ip"
+    cp -f "$conf" "$conf.pinbak"
+    sed -i -E "s|^ExitNodes[[:space:]].*|ExitNodes \$$fp|" "$conf"
+    grep -q '^StrictNodes' "$conf" || echo "StrictNodes 1" >> "$conf"
+    node_stop "$conf"; node_start "$conf"
+
+    local new_ip=$(wait_node_ip "$out_port" 120)
+    if [ -z "$new_ip" ]; then
+        mv -f "$conf.pinbak" "$conf"
+        node_stop "$conf"; node_start "$conf"
+        echo -e "  ${RED}✗${NC} $code: pinned relay unreachable; reverted to country rotation"
+        return 1
+    fi
+
+    echo "$new_ip" > "$ip_file"
+    { echo "fingerprint=$fp"; echo "ip=$new_ip"; echo "pinned_at=$(date -u +%FT%TZ)"; } > "$meta"
+    chown debian-tor:debian-tor "$ip_file" "$meta" 2>/dev/null || true
+    rm -f "$conf.pinbak"
+    echo -e "  ${GREEN}✓${NC} $code $name: pinned -> ${WHITE}$new_ip${NC}"
+    return 0
+}
+
+# back to per-country rotation
+unpin_node_exit() {
+    local code=$1 out_port=$2
+    local conf="$BASE_DIR/node_${code}_${out_port}.conf"
+    local data="$DATA_DIR/${code}_${out_port}"
+    [ -f "$conf" ] || return 1
+    if ! node_is_pinned "$conf"; then
+        echo -e "  ${YELLOW}○${NC} $code: already rotating"
+        return 0
+    fi
+    sed -i -E "s|^ExitNodes[[:space:]].*|ExitNodes {$code}|" "$conf"
+    rm -f "$data/exit_pin.txt"
+    node_stop "$conf"; node_start "$conf"
+    local ip=$(wait_node_ip "$out_port" 120)
+    [ -n "$ip" ] && echo "$ip" > "$data/last_ip.txt"
+    echo -e "  ${YELLOW}○${NC} $code: back to $code rotation${ip:+ (ip=$ip)}"
+}
+
+pin_menu() {
+    check_root
+    while true; do
+        draw_header
+        echo -e "${CYAN}» Exit IP Pinning${NC}\n"
+        echo -e "  Pinned: the node always leaves through the same relay, so the IP in"
+        echo -e "  ${WHITE}View Active Nodes${NC} is exactly the IP websites and configs see.\n"
+
+        local idx code name out_port conf any=0
+        for idx in "${ORDER[@]}"; do
+            IFS=':' read -r code name out_port <<< "${NODES[$idx]}"
+            conf="$BASE_DIR/node_${code}_${out_port}.conf"
+            [ -f "$conf" ] || continue
+            any=1
+            if node_is_pinned "$conf"; then
+                printf "  ${CYAN}[%s]${NC} %s %-18s port:%-6s ${GREEN}PINNED${NC}   ip:%s\n" \
+                    "$idx" "${EMOJIS[$code]}" "$name" "$out_port" "$(cat "$DATA_DIR/${code}_${out_port}/last_ip.txt" 2>/dev/null)"
+            else
+                printf "  ${CYAN}[%s]${NC} %s %-18s port:%-6s ${YELLOW}ROTATING${NC} ip:%s\n" \
+                    "$idx" "${EMOJIS[$code]}" "$name" "$out_port" "$(cat "$DATA_DIR/${code}_${out_port}/last_ip.txt" 2>/dev/null)"
+            fi
+        done
+        [ $any -eq 0 ] && echo -e "  ${YELLOW}No installed nodes found.${NC}"
+
+        echo -e "\n${BLUE} ────────────────────────────────────────────────────────${NC}"
+        echo -e "  ${GREEN}[1]${NC} ${WHITE}»${NC} Pin all rotating nodes"
+        echo -e "  ${YELLOW}[2]${NC} ${WHITE}»${NC} Unpin all pinned nodes (back to rotation)"
+        echo -e "  ${RED}[0]${NC} ${WHITE}»${NC} Back"
+        echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}\n"
+
+        local opt
+        read -p "$(echo -e ${MAGENTA}"Select option: "${NC})" opt
+        case $opt in
+            1)
+                echo ""
+                for idx in "${ORDER[@]}"; do
+                    IFS=':' read -r code name out_port <<< "${NODES[$idx]}"
+                    [ -f "$BASE_DIR/node_${code}_${out_port}.conf" ] || continue
+                    pin_node_exit "$code" "$name" "$out_port"
+                done
+                read -p "$(echo -e ${WHITE}"Press Enter to continue..."${NC})"
+                ;;
+            2)
+                echo ""
+                for idx in "${ORDER[@]}"; do
+                    IFS=':' read -r code name out_port <<< "${NODES[$idx]}"
+                    [ -f "$BASE_DIR/node_${code}_${out_port}.conf" ] || continue
+                    unpin_node_exit "$code" "$out_port"
+                done
+                read -p "$(echo -e ${WHITE}"Press Enter to continue..."${NC})"
+                ;;
+            0) return ;;
+        esac
+    done
 }
 
 # ================= CORE MENUS =================
@@ -429,7 +596,9 @@ view_active_nodes() {
                 fi
                 
                 if pgrep -f "node_${code}_${out_port}.conf" > /dev/null; then
-                    printf "${BLUE}│ ${CYAN}%-4s ${BLUE}│ ${WHITE}%-4s ${BLUE}│ ${WHITE}%-20s ${BLUE}│ ${MAGENTA}%-11s ${BLUE}│ ${GREEN}%-12s ${BLUE}│ ${GREEN}%-16s ${BLUE}│${NC}\n" "$idx" "$code" "$name" "$out_port" "ONLINE" "$display_ip"
+                    local status_txt="ONLINE"
+                    node_is_pinned "$BASE_DIR/node_${code}_${out_port}.conf" && status_txt="PINNED"
+                    printf "${BLUE}│ ${CYAN}%-4s ${BLUE}│ ${WHITE}%-4s ${BLUE}│ ${WHITE}%-20s ${BLUE}│ ${MAGENTA}%-11s ${BLUE}│ ${GREEN}%-12s ${BLUE}│ ${GREEN}%-16s ${BLUE}│${NC}\n" "$idx" "$code" "$name" "$out_port" "$status_txt" "$display_ip"
                 else
                     rm -f "$ip_file"
                     sudo -u debian-tor tor -f "$conf_file" >/dev/null 2>&1 &
@@ -1288,12 +1457,13 @@ while true; do
     echo -e "  ${GREEN}[7]${NC} ${WHITE}»${NC} Edit or Delete Nodes"
     echo -e "  ${CYAN}[8]${NC} ${WHITE}»${NC} Advanced Port Settings"
     echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}"
+    echo -e "  ${GREEN}[p]${NC} ${WHITE}»${NC} Pin Exit IP (same IP as shown, no rotation)"
     echo -e "  ${YELLOW}[9]${NC} ${WHITE}»${NC} Panel 3x-ui Integration"
     echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}"
     echo -e "  ${RED}[0]${NC} ${WHITE}»${NC} Exit Program"
     echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}\n"
     
-    read -p "$(echo -e ${MAGENTA}"Enter choice [0-9]: "${NC})" main_choice
+    read -p "$(echo -e ${MAGENTA}"Enter choice [0-9,p]: "${NC})" main_choice
 
     case $main_choice in
         1) install_engine ;;
@@ -1304,6 +1474,7 @@ while true; do
         6) view_active_nodes ;;
         7) edit_delete_nodes ;;
         9) xui_manage ;;
+        p|P) pin_menu ;;
         0) clear; exit 0 ;;
         *) ;;
     esac
