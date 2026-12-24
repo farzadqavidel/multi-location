@@ -18,7 +18,7 @@ APP_NAME="Tor Automate Engine"
 APP_VERSION="4.5"
 SELF_INSTALL_PATH="/usr/local/bin/tor-automate"
 # اگر فایل به صورت pipe (curl | bash) اجرا شود، از این آدرس خودش را نصب می‌کند
-SELF_URL="https://raw.githubusercontent.com/petrovveaceslav43-pixel/tor-automate/main/bash.sh"
+SELF_URL="https://raw.githubusercontent.com/farzadqavidel/multi-location/main/bash.sh"
 CRON_FILE="/etc/cron.d/tor_automate_heal"
 INSTALL_MARKER="/etc/tor/.tor_automate_installed"
 
