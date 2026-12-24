@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tor Automate Engine V4.5 (PasarGuard API Edition)
+# Tor Automate Engine V4.5 (3x-ui API Edition)
 
 # ================= COLORS =================
 RED='\033[1;31m'
@@ -15,8 +15,9 @@ NC='\033[0m'
 BASE_DIR="/etc/tor/t_sin_nodes"
 DATA_DIR="/var/lib/tor/t_sin_nodes"
 
-# Panel Config Cache
-PANEL_CONF="$BASE_DIR/pasargad_panel.conf"
+# 3x-ui Panel Config Cache
+XUI_CONF="$BASE_DIR/xui_panel.conf"
+XUI_COOKIE="$BASE_DIR/xui_cookies.txt"
 
 # Format: "CountryCode : CountryName : TorPort"
 declare -A NODES=(
@@ -515,92 +516,175 @@ edit_delete_nodes() {
     fi
 }
 
-# ================= PASARGAD PANEL INTEGRATION =================
+# ================= 3X-UI PANEL INTEGRATION =================
+# API reference (3x-ui v2.x):
+#   POST /login                        {username,password}  -> session cookie "3x-ui"
+#   GET  /panel/api/inbounds/list      -> {"success":true,"obj":[inbound,...]}
+#   POST /panel/api/inbounds/add       JSON inbound body
+#   POST /panel/xray/                  -> {"obj":{"xraySetting":{...},"outboundTestUrl":"..."}}
+#   POST /panel/xray/update            xraySetting=<json>&outboundTestUrl=<url>
+#   POST /panel/server/restartXrayService
+# Note: 3x-ui auto-tags every inbound as "inbound-<port>", so routing rules
+#       are keyed on that tag.
 
-panel_login() {
+xui_normalize_url() {
+    local u="$1"
+    u="${u%/}"
+    [[ "$u" =~ ^https?:// ]] || u="https://$u"
+    echo "$u"
+}
+
+# xui_api METHOD PATH [JSON_BODY]
+xui_api() {
+    local method=$1
+    local path=$2
+    local body=${3:-}
+
+    if [ -n "$body" ]; then
+        curl -s -k -b "$XUI_COOKIE" -c "$XUI_COOKIE" -X "$method" "$URL$path" \
+            --max-time 30 -H "Accept: application/json" \
+            -H "Content-Type: application/json" --data "$body" | tr -d '\0'
+    else
+        curl -s -k -b "$XUI_COOKIE" -c "$XUI_COOKIE" -X "$method" "$URL$path" \
+            --max-time 30 -H "Accept: application/json" | tr -d '\0'
+    fi
+}
+
+xui_logged_in() {
+    [ -f "$XUI_COOKIE" ] || return 1
+    local r=$(xui_api GET "/panel/api/inbounds/list")
+    echo "$r" | jq -e '.success == true' >/dev/null 2>&1
+}
+
+xui_save_conf() {
+    mkdir -p "$BASE_DIR"
+    cat > "$XUI_CONF" <<EOF
+URL=$URL
+USER=$USER
+PASS=$PASS
+EOF
+    chmod 600 "$XUI_CONF"
+}
+
+# xui_do_login URL USER PASS  -> 0 on success, 1 on failure (XUI_LAST_MSG holds panel message)
+xui_do_login() {
+    URL="$1"
+    USER="$2"
+    PASS="$3"
+    XUI_LAST_MSG=""
+    mkdir -p "$BASE_DIR"
+    rm -f "$XUI_COOKIE"
+
+    local resp=$(curl -s -k -c "$XUI_COOKIE" -X POST "$URL/login" \
+        --max-time 25 -H "Accept: application/json" \
+        --data-urlencode "username=$USER" \
+        --data-urlencode "password=$PASS" | tr -d '\0')
+
+    if echo "$resp" | jq -e '.success == true' >/dev/null 2>&1; then
+        return 0
+    fi
+
+    XUI_LAST_MSG=$(echo "$resp" | jq -r '.msg // empty' 2>/dev/null)
+    [ -z "$XUI_LAST_MSG" ] && XUI_LAST_MSG=$(echo "$resp" | head -c 120)
+    rm -f "$XUI_COOKIE"
+    return 1
+}
+
+xui_login() {
+    check_root
     draw_header
-    echo -e "⏳ ${CYAN}Connecting to Pasargad panel...${NC}"
-    
-    if [ -f "$PANEL_CONF" ]; then
-        source "$PANEL_CONF" 2>/dev/null || true
-        if [ -n "$URL" ] && [ -n "$TOKEN" ]; then
-            echo -e "\n${GREEN}[+] Saved session found:${NC} ${WHITE}$URL${NC}"
+    echo -e "⏳ ${CYAN}Connecting to 3x-ui panel...${NC}"
+    mkdir -p "$BASE_DIR"
+
+    if [ -f "$XUI_CONF" ]; then
+        source "$XUI_CONF" 2>/dev/null || true
+        if [ -n "$URL" ]; then
+            echo -e "\n${GREEN}[+] Saved panel found:${NC} ${WHITE}$URL${NC}"
             read -p "$(echo -e ${CYAN}"❓ Do you want to use the saved session? (Y/n): "${NC})" use_saved
             if [[ -z "$use_saved" || "${use_saved,,}" == "y" ]]; then
-                echo -e "${GREEN}🟢 Login resumed successfully!${NC}"
-                sleep 1
-                panel_menu
-                return
+                if xui_logged_in; then
+                    echo -e "${GREEN}🟢 Login resumed successfully!${NC}"
+                    sleep 1
+                    xui_menu
+                    return
+                fi
+                echo -e "${YELLOW}[~] Session expired, logging in again...${NC}"
+                if xui_do_login "$URL" "$USER" "$PASS"; then
+                    echo -e "${GREEN}🟢 Login successful!${NC}"
+                    sleep 1
+                    xui_menu
+                    return
+                fi
+                echo -e "${RED}[!] Login failed${XUI_LAST_MSG:+ : $XUI_LAST_MSG}${NC}"
+                sleep 2
             fi
         fi
     fi
 
-    echo -e "${YELLOW}[~] Detecting panel URL...${NC}"
-    read -p "$(echo -e "  Panel domain (e.g. panel.example.com) []: ")" p_domain
-    read -p "$(echo -e "  Panel port (e.g. 8443) []: ")" p_port
-    
-    local base_url="https://${p_domain}:${p_port}"
-    
-    read -p "  Admin username: " p_user
+    echo -e "\n${YELLOW}[~] Panel details${NC}"
+    read -p "  Panel URL (e.g. https://1.2.3.4:2053) []: " p_url
+    read -p "  Admin username []: " p_user
     read -s -p "  Admin password: " p_pass
     echo ""
-    
-    mkdir -p "$BASE_DIR"
-    echo "URL=$base_url" > "$PANEL_CONF"
-    echo "USER=$p_user" >> "$PANEL_CONF"
-    echo "PASS=$p_pass" >> "$PANEL_CONF"
-    
+
+    if [ -z "$p_url" ] || [ -z "$p_user" ]; then
+        echo -e "${RED}[!] URL and username are required.${NC}"; sleep 2; return
+    fi
+
+    p_url=$(xui_normalize_url "$p_url")
+
     echo -e "${YELLOW}[~] Logging in...${NC}"
-    local token_resp=$(curl -s -X POST "$base_url/api/admin/token" \
-        -d "grant_type=password&username=$p_user&password=$p_pass" | tr -d '\0')
-    local token=$(echo "$token_resp" | jq -r '.access_token' 2>/dev/null || echo "null")
-    
-    if [ "$token" == "null" ] || [ -z "$token" ]; then
-        echo -e "${RED}[!] Login failed. Ensure details are correct.${NC}"; sleep 2
-    else
-        echo "TOKEN=$token" >> "$PANEL_CONF"
+    if xui_do_login "$p_url" "$p_user" "$p_pass"; then
+        xui_save_conf
         echo -e "${GREEN}🟢 Login successful!${NC}"
         sleep 1
-        panel_menu
+        xui_menu
+    else
+        echo -e "${RED}[!] Login failed${XUI_LAST_MSG:+ : $XUI_LAST_MSG}${NC}"
+        echo -e "${YELLOW}    Check URL / username / password (2FA must be disabled for this account).${NC}"
+        sleep 3
     fi
 }
 
-panel_menu() {
+xui_menu() {
     while true; do
         draw_header
-        echo -e "📌 ${MAGENTA}[ PASARGAD CONTROL PANEL ]${NC}"
+        echo -e "📌 ${MAGENTA}[ 3X-UI CONTROL PANEL ]${NC}"
         echo -e "${BLUE}=============================================${NC}"
-        echo -e "  ${GREEN}[1]${NC} Auto-Extract Panel Configurations"
+        echo -e "  ${WHITE}Panel:${NC} ${CYAN}$URL${NC}"
+        echo -e "${BLUE}=============================================${NC}"
+        echo -e "  ${GREEN}[1]${NC} Auto-Extract Inbounds & Inject Tor Nodes"
         echo -e "  ${RED}[2]${NC} Logout (Exit Panel)"
         echo -e "  ${YELLOW}[0]${NC} Return to Main Menu"
         echo -e "${BLUE}=============================================${NC}\n"
         read -p "$(echo -e ${CYAN}"Selected option: "${NC})" panel_opt
-        
+
         if [ "$panel_opt" == "0" ]; then
             break
         elif [ "$panel_opt" == "2" ]; then
-            rm -f "$PANEL_CONF"; break
+            rm -f "$XUI_COOKIE" "$XUI_CONF"
+            echo -e "${GREEN}[+] Logged out.${NC}"
+            sleep 1
+            break
         elif [ "$panel_opt" == "1" ]; then
-            panel_batch_create
+            xui_inject_nodes
         fi
     done
 }
 
-extract_json_from_response() {
-    local resp="$1"
-    if echo "$resp" | jq -e '.inbounds' >/dev/null 2>&1; then echo "$resp"; return 0; fi
-    local nested=$(echo "$resp" | jq -r '.config // .content // .xray_config // empty' 2>/dev/null)
-    if [ -n "$nested" ]; then
-        if echo "$nested" | jq -e '.inbounds' >/dev/null 2>&1; then echo "$nested"; return 0; fi
-        local parsed=$(echo "$nested" | jq 'fromjson' 2>/dev/null || echo "")
-        if echo "$parsed" | jq -e '.inbounds' >/dev/null 2>&1; then echo "$parsed"; return 0; fi
+xui_inject_nodes() {
+    source "$XUI_CONF" 2>/dev/null || true
+    if [ -z "$URL" ]; then
+        echo -e "${RED}[!] No panel session. Please login again.${NC}"; sleep 2; return
     fi
-    echo ""
-}
 
-panel_batch_create() {
-    source "$PANEL_CONF" 2>/dev/null || true
-    
+    if ! xui_logged_in; then
+        echo -e "${YELLOW}[~] Session expired, re-login...${NC}"
+        if ! xui_do_login "$URL" "$USER" "$PASS"; then
+            echo -e "${RED}[!] Login failed${XUI_LAST_MSG:+ : $XUI_LAST_MSG}${NC}"; sleep 2; return
+        fi
+    fi
+
     local installed=()
     for idx in "${ORDER[@]}"; do
         IFS=':' read -r code name out_port <<< "${NODES[$idx]}"
@@ -608,24 +692,22 @@ panel_batch_create() {
             installed+=("$idx")
         fi
     done
-    
+
     if [ ${#installed[@]} -eq 0 ]; then
         echo -e "\n${RED}[!] No installed Tor nodes found. Please install nodes first.${NC}"; sleep 2; return
     fi
-    
+
     echo -e "\n📌 ${MAGENTA}[ INSTALLED NODES TO ADD ]${NC}"
     echo -e "${BLUE}──────────────────────────────────────────────────────────────────${NC}"
     for idx in "${installed[@]}"; do
         IFS=':' read -r code name out_port <<< "${NODES[$idx]}"
-        local emoji="${EMOJIS[$code]}"
-        printf "  ${CYAN}[%s]${NC} %s %-18s \tTorPort:${MAGENTA}%s${NC}\n" "$idx" "$emoji" "$name" "$out_port"
+        printf "  ${CYAN}[%s]${NC} %s %-18s \tTorPort:${MAGENTA}%s${NC}\n" "$idx" "${EMOJIS[$code]}" "$name" "$out_port"
     done
     echo -e "${BLUE}──────────────────────────────────────────────────────────────────${NC}"
-    
-    # --- NEW: Node Selection Logic ---
+
     local selected_nodes=()
     read -p "$(echo -e ${CYAN}"Select Node IDs to add to Panel (e.g. 01,05) or type 'all' [Default: all]: "${NC})" user_selection
-    
+
     if [[ -z "$user_selection" || "${user_selection,,}" == "all" ]]; then
         selected_nodes=("${installed[@]}")
     else
@@ -636,24 +718,14 @@ panel_batch_create() {
                 local p_idx=$(printf "%02d" "$clean_s" 2>/dev/null)
                 local is_installed=0
                 for inst_node in "${installed[@]}"; do
-                    if [[ "$inst_node" == "$p_idx" ]]; then
-                        is_installed=1
-                        break
-                    fi
+                    if [[ "$inst_node" == "$p_idx" ]]; then is_installed=1; break; fi
                 done
-                
                 if [[ $is_installed -eq 1 ]]; then
-                    # Check for accidental duplicates in user input
                     local is_duplicate=0
                     for sel_node in "${selected_nodes[@]}"; do
-                        if [[ "$sel_node" == "$p_idx" ]]; then
-                            is_duplicate=1
-                            break
-                        fi
+                        if [[ "$sel_node" == "$p_idx" ]]; then is_duplicate=1; break; fi
                     done
-                    if [[ $is_duplicate -eq 0 ]]; then
-                        selected_nodes+=("$p_idx")
-                    fi
+                    [[ $is_duplicate -eq 0 ]] && selected_nodes+=("$p_idx")
                 else
                     echo -e "${YELLOW}[!] Node ID $p_idx is not installed or invalid. Skipping...${NC}"
                 fi
@@ -664,327 +736,186 @@ panel_batch_create() {
     if [ ${#selected_nodes[@]} -eq 0 ]; then
         echo -e "\n${RED}[!] No valid nodes selected. Returning to menu...${NC}"; sleep 2; return
     fi
-    # --- END NEW LOGIC ---
-    
-    echo -e "\n${YELLOW}[~] 🤖 Simulating browser... Scanning Pasargad for Core configurations...${NC}"
-    
-    local CORE_FILE="$BASE_DIR/remote_core.json"
-    local found_config=0
-    local CORE_API_URL=""
-    
-    local core_endpoints=("/api/admin/cores" "/api/cores" "/api/core" "/api/node/cores" "/api/admin/core")
 
-    echo -e "${CYAN}    > Searching for Cores...${NC}"
-    for ep in "${core_endpoints[@]}"; do
-        local test_resp=$(curl -s -X GET "$URL$ep/1" -H "Authorization: Bearer $TOKEN" -H "accept: application/json" | tr -d '\0')
-        local extracted=$(extract_json_from_response "$test_resp")
-        
-        if [ -n "$extracted" ]; then
-            echo "$extracted" > "$CORE_FILE"
-            CORE_API_URL="$URL$ep/1"
-            found_config=1
-            break
-        fi
-
-        local list_resp=$(curl -s -X GET "$URL$ep" -H "Authorization: Bearer $TOKEN" -H "accept: application/json" | tr -d '\0')
-        local core_ids=$(echo "$list_resp" | jq -r '.[].id // .data[].id // empty' 2>/dev/null | head -n 1)
-        
-        if [ -n "$core_ids" ]; then
-            local fetch_resp=$(curl -s -X GET "$URL$ep/$core_ids" -H "Authorization: Bearer $TOKEN" -H "accept: application/json" | tr -d '\0')
-            local extracted2=$(extract_json_from_response "$fetch_resp")
-            if [ -n "$extracted2" ]; then
-                echo "$extracted2" > "$CORE_FILE"
-                CORE_API_URL="$URL$ep/$core_ids"
-                found_config=1
-                break
-            fi
-        fi
-    done
-
-    if [ $found_config -eq 0 ]; then
-        local nodes_resp=$(curl -s -X GET "$URL/api/nodes" -H "Authorization: Bearer $TOKEN" -H "accept: application/json" | tr -d '\0')
-        local node_ids=$(echo "$nodes_resp" | jq -r '.[].id // .data[].id // empty' 2>/dev/null)
-        for nid in $node_ids; do
-            local n_resp=$(curl -s -X GET "$URL/api/node/$nid" -H "Authorization: Bearer $TOKEN" -H "accept: application/json" | tr -d '\0')
-            local extracted3=$(extract_json_from_response "$n_resp")
-            if [ -n "$extracted3" ]; then
-                echo "$extracted3" > "$CORE_FILE"
-                CORE_API_URL="$URL/api/node/$nid"
-                found_config=1
-                break
-            fi
-        done
-    fi
-
-    if [ $found_config -eq 0 ]; then
-        echo -e "${RED}[!] Could not locate configurations automatically.${NC}"
+    echo -e "\n${YELLOW}[~] Fetching inbounds from 3x-ui...${NC}"
+    local INB_FILE="$BASE_DIR/xui_inbounds.json"
+    local list_resp=$(xui_api GET "/panel/api/inbounds/list")
+    if ! echo "$list_resp" | jq -e '.success == true' >/dev/null 2>&1; then
+        echo -e "${RED}[!] Could not read inbounds list from panel.${NC}"
+        echo -e "${YELLOW}    Response: $(echo "$list_resp" | head -c 160)${NC}"
         read -p "$(echo -e ${WHITE}"Press [Enter] to return..."${NC})"
         return
     fi
-    
+    echo "$list_resp" | jq -c '.obj // []' > "$INB_FILE"
+    local inb_count=$(jq 'length' "$INB_FILE" 2>/dev/null || echo 0)
+
+    if [ "$inb_count" -eq 0 ]; then
+        echo -e "${RED}[!] No inbound found on the panel.${NC}"
+        echo -e "${YELLOW}    Create at least one inbound in 3x-ui first, then run this again.${NC}"
+        read -p "$(echo -e ${WHITE}"Press [Enter] to return..."${NC})"
+        return
+    fi
+
     echo -e "\n📌 ${MAGENTA}[ SELECT INBOUND TO CLONE FROM ]${NC}"
-    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────${NC}"
-    echo -e "  ${WHITE}#    Port    Protocol        Network    Security    Tag${NC}"
-    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────${NC}"
-    
-    local inb_count=$(jq '.inbounds | length' "$CORE_FILE" 2>/dev/null || echo "0")
-    for ((i=0; i<$inb_count; i++)); do
-        local tag=$(jq -r ".inbounds[$i].tag // empty" "$CORE_FILE")
-        local port=$(jq -r ".inbounds[$i].port // empty" "$CORE_FILE")
-        local proto=$(jq -r ".inbounds[$i].protocol // empty" "$CORE_FILE")
-        local net=$(jq -r '.inbounds['$i'] | if .streamSettings.network then .streamSettings.network elif .settings.network then .settings.network else "tcp" end' "$CORE_FILE")
-        local sec=$(jq -r '.inbounds['$i'] | if .streamSettings.security then .streamSettings.security else "none" end' "$CORE_FILE")
-        
-        printf "  ${CYAN}[%d]${NC}  %-7s  %-12s    %-9s  %-9s  %s\n" "$((i+1))" "$port" "$proto" "$net" "$sec" "$tag"
+    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────${NC}"
+    printf "  ${WHITE}#    Port     Protocol      Network    Security    Remark${NC}\n"
+    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────${NC}"
+
+    local i port proto net sec remark
+    for ((i=0; i<inb_count; i++)); do
+        port=$(jq -r ".[$i].port // empty" "$INB_FILE")
+        proto=$(jq -r ".[$i].protocol // empty" "$INB_FILE")
+        net=$(jq -r ".[$i].streamSettings | if type==\"string\" then (fromjson? // {}) else . end | .network // \"tcp\"" "$INB_FILE" 2>/dev/null)
+        sec=$(jq -r ".[$i].streamSettings | if type==\"string\" then (fromjson? // {}) else . end | .security // \"none\"" "$INB_FILE" 2>/dev/null)
+        remark=$(jq -r ".[$i].remark // empty" "$INB_FILE")
+        printf "  ${CYAN}[%d]${NC}  %-8s %-13s %-10s %-11s %s\n" "$((i+1))" "$port" "$proto" "$net" "$sec" "$remark"
     done
-    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────${NC}"
+    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────${NC}"
     echo -e "  ${RED}[0] Go Back${NC}"
-    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────${NC}"
-    
+    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────${NC}"
+
     read -p "$(echo -e ${CYAN}"Select inbound to clone (e.g. 1): "${NC})" inb_sel
     if [ "$inb_sel" == "0" ] || [ -z "$inb_sel" ]; then return; fi
-    
-    local real_index=$((inb_sel - 1))
-    local clone_tag=$(jq -r ".inbounds[$real_index].tag" "$CORE_FILE")
-    local clone_port=$(jq -r ".inbounds[$real_index].port" "$CORE_FILE")
-    local clone_inbound_json=$(jq ".inbounds[$real_index]" "$CORE_FILE")
-    local clone_sec=$(jq -r ".inbounds[$real_index] | if .streamSettings.security then .streamSettings.security else \"none\" end" "$CORE_FILE")
-
-    # ================= HOST MENU =================
-    echo -e "\n📌 ${MAGENTA}[ SELECT HOST TO CLONE FROM ]${NC}"
-    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────────${NC}"
-    echo -e "  ${WHITE}#   Inbound Tag        Remark                         Address                Port${NC}"
-    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────────${NC}"
-    
-    local cloned_sni=""
-    local clone_host_json="{}"
-    local HOSTS_FILE="$BASE_DIR/panel_hosts.json"
-    
-    local hosts_resp=$(curl -s -X GET "$URL/api/hosts" -H "Authorization: Bearer $TOKEN" -H "accept: application/json" | tr -d '\0')
-    local is_array=$(echo "$hosts_resp" | jq -r 'type == "array"' 2>/dev/null)
-    
-    if [ "$is_array" == "true" ]; then
-        echo "$hosts_resp" > "$HOSTS_FILE"
-    else
-        local data_array=$(echo "$hosts_resp" | jq -c '.data // empty' 2>/dev/null)
-        if [ -n "$data_array" ]; then
-            echo "$data_array" > "$HOSTS_FILE"
-        else
-            echo "[]" > "$HOSTS_FILE"
-        fi
+    if ! [[ "$inb_sel" =~ ^[0-9]+$ ]] || [ "$inb_sel" -gt "$inb_count" ]; then
+        echo -e "${RED}[!] Invalid selection.${NC}"; sleep 2; return
     fi
 
-    local host_count=$(jq 'length' "$HOSTS_FILE" 2>/dev/null || echo "0")
+    local tpl_idx=$((inb_sel - 1))
+    local tpl_proto=$(jq -r ".[$tpl_idx].protocol // \"vless\"" "$INB_FILE")
+    local tpl_settings=$(jq -c ".[$tpl_idx].settings | if type==\"string\" then . else tojson end" "$INB_FILE")
+    local tpl_stream=$(jq -c ".[$tpl_idx].streamSettings | if type==\"string\" then . else tojson end" "$INB_FILE")
+    local tpl_sniff=$(jq -c ".[$tpl_idx].sniffing | if type==\"string\" then . elif type==\"object\" then tojson else \"{}\" end" "$INB_FILE")
 
-    if [ "$host_count" -gt 0 ]; then
-        for ((i=0; i<$host_count; i++)); do
-            local h_tag=$(jq -r ".[$i].inbound_tag // \"Unknown\"" "$HOSTS_FILE")
-            local h_remark=$(jq -r ".[$i].remark // \"\"" "$HOSTS_FILE")
-            
-            local h_addr_raw=$(jq -r ".[$i].address | if type==\"array\" and length>0 then .[0] elif type==\"string\" then . else empty end" "$HOSTS_FILE")
-            if [ -z "$h_addr_raw" ] || [ "$h_addr_raw" == "null" ]; then h_addr_raw="None"; fi
-            local h_addr_disp="['$h_addr_raw']"
-            
-            local h_port=$(jq -r ".[$i].port // \"None\"" "$HOSTS_FILE")
-            if [ "$h_port" == "null" ]; then h_port="None"; fi
+    # --- existing ports (to avoid collisions) ---
+    local used_ports=" $(jq -r '.[].port' "$INB_FILE" | tr '\n' ' ' ) "
 
-            printf "  ${CYAN}[%-2d]${NC} %-18s %-30s %-22s %s\n" "$((i+1))" "$h_tag" "$h_remark" "$h_addr_disp" "$h_port"
-        done
-        
-        echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────────${NC}"
-        echo -e "  ${RED}[0] Go Back${NC}"
-        echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────────${NC}"
-        
-        read -p "$(echo -e ${CYAN}"Enter host # to clone SNI/Address from (or 0 to skip): "${NC})" host_sel
-        if [ "$host_sel" == "0" ]; then return; fi
-        
-        if [[ "$host_sel" =~ ^[0-9]+$ ]] && [ "$host_sel" -gt 0 ]; then
-            local real_host_idx=$((host_sel - 1))
-            clone_host_json=$(jq ".[$real_host_idx]" "$HOSTS_FILE")
-            cloned_sni=$(jq -r ".[$real_host_idx].address | if type==\"array\" and length>0 then .[0] elif type==\"string\" then . else \"\" end" "$HOSTS_FILE")
-            if [ "$cloned_sni" == "null" ]; then cloned_sni=""; fi
-        fi
-    else
-        echo -e "  ${YELLOW}No Hosts API found, falling back to Inbounds Data...${NC}"
-        for ((i=0; i<$inb_count; i++)); do
-            local tag=$(jq -r ".inbounds[$i].tag // empty" "$CORE_FILE")
-            local proto=$(jq -r ".inbounds[$i].protocol // empty" "$CORE_FILE")
-            local address=$(jq -r '.inbounds['$i'].streamSettings | if .realitySettings.serverNames then .realitySettings.serverNames[0] elif .tlsSettings.serverName then .tlsSettings.serverName else "None" end' "$CORE_FILE")
-            local port=$(jq -r ".inbounds[$i].port // empty" "$CORE_FILE")
-            if [ "$port" == "null" ] || [ -z "$port" ]; then port="None"; fi
-            
-            local h_addr_disp="['$address']"
-            printf "  ${CYAN}[%-2d]${NC} %-18s %-30s %-22s %s\n" "$((i+1))" "$proto" "$tag" "$h_addr_disp" "$port"
-        done
-        
-        echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────────${NC}"
-        read -p "$(echo -e ${CYAN}"Enter host # to clone SNI/Address from (or 0 to skip): "${NC})" host_sel
-        if [ "$host_sel" == "0" ]; then return; fi
-        
-        if [[ "$host_sel" =~ ^[0-9]+$ ]] && [ "$host_sel" -gt 0 ]; then
-            local real_host_idx=$((host_sel - 1))
-            cloned_sni=$(jq -r ".inbounds[$real_host_idx].streamSettings | if .realitySettings.serverNames then .realitySettings.serverNames[0] elif .tlsSettings.serverName then .tlsSettings.serverName else \"\" end" "$CORE_FILE")
-            if [ "$cloned_sni" == "null" ]; then cloned_sni=""; fi
-        fi
+    echo -e "\n${YELLOW}[~] Reading Xray configuration from panel...${NC}"
+    local XRAY_FILE="$BASE_DIR/xui_xray_template.json"
+    local xray_resp=$(xui_api POST "/panel/xray/")
+    local xray_test_url=$(echo "$xray_resp" | jq -r '.obj.outboundTestUrl // empty' 2>/dev/null)
+    [ -z "$xray_test_url" ] && xray_test_url="https://www.google.com/generate_204"
+
+    echo "$xray_resp" | jq -c '.obj.xraySetting | if type=="string" then (fromjson? // {}) else . end' > "$XRAY_FILE" 2>/dev/null
+    if ! jq -e 'type == "object" and length > 0' "$XRAY_FILE" >/dev/null 2>&1; then
+        echo -e "${RED}[!] Could not read the Xray configuration (outbounds/routing) from the panel.${NC}"
+        echo -e "${YELLOW}    Nothing was changed. Response: $(echo "$xray_resp" | head -c 160)${NC}"
+        read -p "$(echo -e ${WHITE}"Press [Enter] to return..."${NC})"
+        return
     fi
 
-    echo -e "\n⚡ ${YELLOW}Generating Inbounds, Outbounds & Routing in Memory...${NC}"
-    
-    local FINAL_FILE="$BASE_DIR/final_core_to_upload.json"
-    local NEW_HOSTS_FILE="$BASE_DIR/final_hosts_to_upload.json"
-    
-    cp "$CORE_FILE" "$FINAL_FILE"
-    echo "[]" > "$NEW_HOSTS_FILE"
-    
-    # --- CHANGED: Loop over user-selected nodes instead of all installed nodes ---
+    echo -e "${YELLOW}[~] Preparing Outbounds & Routing rules in memory...${NC}"
+    local NODES_OUT="$BASE_DIR/xui_new_inbounds.json"
+    echo "[]" > "$NODES_OUT"
+    local prepared=0
+
     for idx in "${selected_nodes[@]}"; do
         IFS=':' read -r code name out_port <<< "${NODES[$idx]}"
         local emoji="${EMOJIS[$code]}"
-        
         local safe_name=$(echo "$name" | tr -d ' ' | tr -cd 'a-zA-Z0-9-')
         local new_remark="$emoji $name"
 
-        local is_duplicate_host=$(jq -e ".[]? | select(.remark == \"$new_remark\")" "$HOSTS_FILE" >/dev/null 2>&1 && echo "yes" || echo "no")
-        if [[ "$is_duplicate_host" == "yes" ]]; then
+        if jq -e --arg r "$new_remark" '.[]? | select(.remark == $r)' "$INB_FILE" >/dev/null 2>&1; then
             echo -e "  ⚠️  ${YELLOW}$emoji $name is already configured in panel. Skipping to prevent duplicate...${NC}"
             continue
         fi
-        
-        local rand_port
-        local in_tag
-        local out_tag
-        
+
+        local rand_port in_tag out_tag
+        out_tag="${code}-${safe_name}-OUT-${out_port}"
         while true; do
             rand_port=$(( RANDOM % 6000 + 3000 ))
-            in_tag="${code}-${safe_name}-IN-${rand_port}" 
-            out_tag="${code}-${safe_name}-OUT-${out_port}"
-
-            local port_exists=$(jq -e ".inbounds[]? | select(.port == $rand_port)" "$FINAL_FILE" >/dev/null 2>&1 && echo "yes" || echo "no")
-            local in_tag_exists=$(jq -e ".inbounds[]? | select(.tag == \"$in_tag\")" "$FINAL_FILE" >/dev/null 2>&1 && echo "yes" || echo "no")
-            local out_tag_exists=$(jq -e ".outbounds[]? | select(.tag == \"$out_tag\")" "$FINAL_FILE" >/dev/null 2>&1 && echo "yes" || echo "no")
-
-            if [[ "$port_exists" == "no" && "$in_tag_exists" == "no" && "$out_tag_exists" == "no" ]]; then
+            in_tag="inbound-${rand_port}"
+            if [[ "$used_ports" != *" $rand_port "* ]] \
+               && ! jq -e --arg t "$out_tag" '.outbounds[]? | select(.tag == $t)' "$XRAY_FILE" >/dev/null 2>&1 \
+               && ! jq -e --arg t "$in_tag" '.routing.rules[]? | select(.inboundTag? // [] | index($t))' "$XRAY_FILE" >/dev/null 2>&1; then
                 break
             fi
-        done 
-
-        jq --arg p "$rand_port" --arg t "$in_tag" --argjson obj "$clone_inbound_json" \
-           'if .inbounds == null then .inbounds = [] else . end | .inbounds += [($obj | .port=($p|tonumber) | .tag=$t)]' \
-           "$FINAL_FILE" > tmp.json && mv tmp.json "$FINAL_FILE"
-            
-        jq --arg t "$out_tag" --arg p "$out_port" \
-           'if has("outbounds") and .outbounds != null then . else .outbounds = [] end | .outbounds += [{"tag": $t, "protocol": "socks", "settings": {"servers": [{"address": "127.0.0.1", "port": ($p|tonumber)}]}}]' \
-           "$FINAL_FILE" > tmp.json && mv tmp.json "$FINAL_FILE"
-            
-        jq --arg intag "$in_tag" --arg outtag "$out_tag" \
-           'if has("routing") and .routing != null then . else .routing = {"rules": []} end | if .routing.rules == null then .routing.rules = [] else . end | .routing.rules += [{"type": "field", "inboundTag": [$intag], "outboundTag": $outtag}]' \
-           "$FINAL_FILE" > tmp.json && mv tmp.json "$FINAL_FILE"
-
-        if [ "$clone_host_json" != "{}" ] && [ "$clone_host_json" != "null" ]; then
-            jq --arg tag "$in_tag" --arg p "$rand_port" --arg rem "$new_remark" --argjson obj "$clone_host_json" \
-               '. += [($obj | .inbound_tag=$tag | .port=($p|tonumber) | .remark=$rem | .enable=1 | del(.id, .created_at, .updated_at))]' \
-               "$NEW_HOSTS_FILE" > tmp_hosts.json && mv tmp_hosts.json "$NEW_HOSTS_FILE" || true
-        else
-            jq --arg tag "$in_tag" --arg p "$rand_port" --arg rem "$new_remark" --arg addr "$cloned_sni" \
-               '. += [{"inbound_tag": $tag, "remark": $rem, "address": [$addr], "port": ($p|tonumber), "enable": 1}]' \
-               "$NEW_HOSTS_FILE" > tmp_hosts.json && mv tmp_hosts.json "$NEW_HOSTS_FILE" || true
-        fi
-            
-        echo -e "  ⚙️  $emoji $name | In:$rand_port ➔ Out:$out_port Prepared."
-    done
-    
-    echo -e "\n🚀 ${MAGENTA}[ UPLOADING DIRECTLY TO PANEL VIA API ]${NC}"
-    echo -e "${BLUE}────────────────────────────────────────────────────────────${NC}"
-
-    if [ -n "$CORE_API_URL" ]; then
-        local original_core_resp=$(curl -s -X GET "$CORE_API_URL" -H "Authorization: Bearer $TOKEN" -H "accept: application/json" | tr -d '\0')
-        local core_obj=$(echo "$original_core_resp" | jq -r 'if type == "object" and has("data") then .data else . end')
-        if [ -z "$core_obj" ] || [ "$core_obj" == "null" ]; then core_obj="{}"; fi
-        
-        jq --slurpfile newconf "$FINAL_FILE" 'if type == "object" then if .config != null then .config = $newconf[0] elif .xray_config != null then .xray_config = $newconf[0] elif .content != null then .content = $newconf[0] else .config = $newconf[0] end else . end' <<< "$core_obj" > "$BASE_DIR/payload_f_j.json"
-        
-        draw_progress "Uploading Core Configuration"
-
-        local p_url="$CORE_API_URL"
-        local payload="$BASE_DIR/payload_f_j.json"
-
-        local put_resp=$(curl -s -w "\n%{http_code}" -X PUT "$p_url?restart_nodes=true" \
-            --max-time 15 \
-            -H "Authorization: Bearer $TOKEN" \
-            -H "Content-Type: application/json" \
-            -H "Accept: application/json" \
-            -d @"$payload")
-            
-        local last_core_error=$(echo "$put_resp" | tail -n1)
-        
-        echo -e "${YELLOW}[~] Forcing Core Configuration update...${NC}"
-        
-        for (( i=15; i>=0; i-- )); do
-            printf "\r${CYAN}[*] Xray restarting... Please wait: ${MAGENTA}[${YELLOW}%02d${MAGENTA}]${CYAN} seconds remaining${NC}" $i
-            sleep 1
         done
-        echo -e "\n${GREEN}[+] Xray restarted successfully! OK.${NC}"
+        used_ports="${used_ports}${rand_port} "
+
+        # socks outbound -> local Tor instance
+        jq --arg t "$out_tag" --arg p "$out_port" \
+           'if has("outbounds") and (.outbounds | type) == "array" then . else .outbounds = [] end
+            | .outbounds += [{"tag": $t, "protocol": "socks", "settings": {"servers": [{"address": "127.0.0.1", "port": ($p|tonumber)}]}}]' \
+           "$XRAY_FILE" > tmp.json && mv tmp.json "$XRAY_FILE"
+
+        # routing rule: this inbound -> that socks outbound
+        jq --arg intag "$in_tag" --arg outtag "$out_tag" \
+           'if has("routing") and (.routing | type) == "object" then . else .routing = {"rules": []} end
+            | if (.routing.rules | type) == "array" then . else .routing.rules = [] end
+            | .routing.rules += [{"type": "field", "inboundTag": [$intag], "outboundTag": $outtag}]' \
+           "$XRAY_FILE" > tmp.json && mv tmp.json "$XRAY_FILE"
+
+        # inbound to create (3x-ui auto-tags it as inbound-<port>)
+        jq --arg remark "$new_remark" --argjson port "$rand_port" \
+           --arg proto "$tpl_proto" --arg settings "$tpl_settings" \
+           --arg stream "$tpl_stream" --arg sniff "$tpl_sniff" \
+           '. += [{up:0, down:0, total:0, remark:$remark, enable:true, expiryTime:0, listen:"",
+                   port:$port, protocol:$proto, settings:$settings,
+                   streamSettings:$stream, sniffing:$sniff}]' \
+           "$NODES_OUT" > tmp_nodes.json && mv tmp_nodes.json "$NODES_OUT"
+
+        echo -e "  ⚙️  $emoji $name | In:${MAGENTA}$rand_port${NC} ➔ Out:${MAGENTA}$out_port${NC} Prepared."
+        prepared=$((prepared+1))
+    done
+
+    if [ "$prepared" -eq 0 ]; then
+        echo -e "\n${YELLOW}[!] Nothing new to add (all selected nodes already exist in the panel).${NC}"
+        read -p "$(echo -e ${WHITE}"Press [Enter] to return..."${NC})"
+        return
     fi
 
-    echo -e "${YELLOW}[~] Pushing Hosts to Panel...${NC}"
-    draw_progress "Injecting Hosts"
-    
-    local host_len=$(jq 'length' "$NEW_HOSTS_FILE")
-    for ((h=0; h<$host_len; h++)); do
-        local h_data=$(jq -c ".[$h]" "$NEW_HOSTS_FILE")
-        local h_success=0
-        local h_code=""
-        
-        local host_endpoints=("/api/host" "/api/hosts" "/api/admin/host" "/api/admin/hosts")
-        for hep in "${host_endpoints[@]}"; do
-            local h_resp=$(curl -s -w "\n%{http_code}" -X POST "$URL$hep" \
-                -H "Authorization: Bearer $TOKEN" \
-                -H "Content-Type: application/json" \
-                -d "$h_data")
-            h_code=$(echo "$h_resp" | tail -n1)
-            
-            if [[ "$h_code" == 2* || "$h_code" == "409" ]]; then
-                h_success=1
-                break
-            fi
-        done
-        
-        if [ $h_success -eq 0 ] && [[ "$h_code" == "405" || "$h_code" == "404" ]]; then
-            local current_hosts=$(curl -s -X GET "$URL/api/hosts" -H "Authorization: Bearer $TOKEN" -H "accept: application/json" | tr -d '\0')
-            local is_arr=$(echo "$current_hosts" | jq 'type == "array"')
-            
-            if [ "$is_arr" == "true" ]; then
-                echo "$current_hosts" > "$BASE_DIR/all_hosts_tmp.json"
-            else
-                echo "$current_hosts" | jq -c '.data // []' > "$BASE_DIR/all_hosts_tmp.json"
-            fi
-            
-            jq --argjson newh "$h_data" '. += [$newh]' "$BASE_DIR/all_hosts_tmp.json" > tmp_h.json && mv tmp_h.json "$BASE_DIR/all_hosts_tmp.json"
-            
-            local bulk_resp=$(curl -s -w "\n%{http_code}" -X PUT "$URL/api/hosts" \
-                -H "Authorization: Bearer $TOKEN" \
-                -H "Content-Type: application/json" \
-                -d @"$BASE_DIR/all_hosts_tmp.json")
-            local bulk_code=$(echo "$bulk_resp" | tail -n1)
-            
-            if [[ "$bulk_code" == 2* ]]; then
-                h_success=1
-                h_code=$bulk_code
-            fi
-        fi
-        
-        if [ $h_success -eq 1 ]; then
-            echo -e " ✅ ${GREEN}Host $((h+1)) Injected Successfully!${NC}"
+    echo -e "\n🚀 ${MAGENTA}[ UPLOADING DIRECTLY TO 3X-UI VIA API ]${NC}"
+    echo -e "${BLUE}────────────────────────────────────────────────────────────${NC}"
+
+    # 1) save Xray template (outbounds + routing)
+    echo -e "${YELLOW}[~] Saving Outbounds & Routing (Xray settings)...${NC}"
+    local xray_json=$(jq -c '.' "$XRAY_FILE")
+    local upd_resp=$(curl -s -k -b "$XUI_COOKIE" -c "$XUI_COOKIE" -X POST "$URL/panel/xray/update" \
+        --max-time 30 -H "Accept: application/json" \
+        --data-urlencode "xraySetting=$xray_json" \
+        --data-urlencode "outboundTestUrl=$xray_test_url" | tr -d '\0')
+
+    if echo "$upd_resp" | jq -e '.success == true' >/dev/null 2>&1; then
+        echo -e " ✅ ${GREEN}Xray configuration saved.${NC}"
+    else
+        echo -e " ❌ ${RED}Failed to save Xray configuration: $(echo "$upd_resp" | jq -r '.msg // empty' 2>/dev/null)${NC}"
+        read -p "$(echo -e ${WHITE}"Press [Enter] to return..."${NC})"
+        return
+    fi
+
+    # 2) create inbounds
+    echo -e "${YELLOW}[~] Creating inbounds...${NC}"
+    local node_len=$(jq 'length' "$NODES_OUT")
+    local ok_count=0
+    local h
+    for ((h=0; h<node_len; h++)); do
+        local inb_data=$(jq -c ".[$h]" "$NODES_OUT")
+        local inb_remark=$(echo "$inb_data" | jq -r '.remark')
+        local inb_port=$(echo "$inb_data" | jq -r '.port')
+        local add_resp=$(xui_api POST "/panel/api/inbounds/add" "$inb_data")
+
+        if echo "$add_resp" | jq -e '.success == true' >/dev/null 2>&1; then
+            echo -e " ✅ ${GREEN}$inb_remark -> inbound-${inb_port} created.${NC}"
+            ok_count=$((ok_count+1))
         else
-            echo -e " ❌ ${RED}Failed to inject Host $((h+1)). Last API Error: $h_code${NC}"
+            echo -e " ❌ ${RED}$inb_remark failed: $(echo "$add_resp" | jq -r '.msg // empty' 2>/dev/null)${NC}"
         fi
     done
 
+    # 3) restart xray to apply
+    echo -e "${YELLOW}[~] Restarting Xray service...${NC}"
+    local rs_resp=$(xui_api POST "/panel/server/restartXrayService")
+    if echo "$rs_resp" | jq -e '.success == true' >/dev/null 2>&1; then
+        echo -e " ✅ ${GREEN}Xray restarted.${NC}"
+    else
+        echo -e " ${YELLOW}⚠️  Restart the Xray service manually from the panel.${NC}"
+    fi
+
     echo -e "${BLUE}────────────────────────────────────────────────────────────${NC}"
-    echo -e "🎉 ${GREEN}Process finished! Check your panel dashboard.${NC}"
-    echo -e "💡 ${CYAN}Note: Restarting the Xray Core from your panel is highly recommended to apply changes.${NC}"
+    echo -e "🎉 ${GREEN}Process finished! $ok_count node(s) injected into 3x-ui.${NC}"
+    echo -e "💡 ${CYAN}Each new inbound is routed to its own Tor SOCKS port via Xray routing.${NC}"
     echo -e "${BLUE}────────────────────────────────────────────────────────────${NC}\n"
-    
+
     read -p "$(echo -e ${WHITE}"Press [Enter] to continue..."${NC})"
 }
 
@@ -1007,7 +938,7 @@ while true; do
     echo -e "  ${GREEN}[7]${NC} ${WHITE}»${NC} Edit or Delete Nodes"
     echo -e "  ${CYAN}[8]${NC} ${WHITE}»${NC} Advanced Port Settings"
     echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}"
-    echo -e "  ${YELLOW}[9]${NC} ${WHITE}»${NC} Panel Pasarguard Integration"
+    echo -e "  ${YELLOW}[9]${NC} ${WHITE}»${NC} Panel 3x-ui Integration"
     echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}"
     echo -e "  ${RED}[0]${NC} ${WHITE}»${NC} Exit Program"
     echo -e "${BLUE} ────────────────────────────────────────────────────────${NC}\n"
@@ -1022,7 +953,7 @@ while true; do
         5) bulk_add_nodes ;;
         6) view_active_nodes ;;
         7) edit_delete_nodes ;;
-        9) check_root; panel_login ;;
+        9) xui_login ;;
         0) clear; exit 0 ;;
         *) ;;
     esac
