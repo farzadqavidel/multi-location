@@ -517,406 +517,746 @@ edit_delete_nodes() {
 }
 
 # ================= 3X-UI PANEL INTEGRATION =================
-# API reference (3x-ui v2.x):
-#   POST /login                        {username,password}  -> session cookie "3x-ui"
-#   GET  /panel/api/inbounds/list      -> {"success":true,"obj":[inbound,...]}
-#   POST /panel/api/inbounds/add       JSON inbound body
-#   POST /panel/xray/                  -> {"obj":{"xraySetting":{...},"outboundTestUrl":"..."}}
-#   POST /panel/xray/update            xraySetting=<json>&outboundTestUrl=<url>
-#   POST /panel/server/restartXrayService
-# Note: 3x-ui auto-tags every inbound as "inbound-<port>", so routing rules
-#       are keyed on that tag.
+# 3x-ui manager taken from this repository's history (commit f927647).
+# Auth: panel URL + admin API token (Authorization: Bearer) - no username/password.
 
-xui_normalize_url() {
-    local u="$1"
-    u="${u%/}"
-    [[ "$u" =~ ^https?:// ]] || u="https://$u"
-    echo "$u"
-}
+STATE_DIR="$BASE_DIR/state"
+have() { command -v "$1" > /dev/null 2>&1; }
+err()  { echo -e "${RED}[-]${NC} $*" >&2; }
 
-# xui_api METHOD PATH [JSON_BODY]
-xui_api() {
-    local method=$1
-    local path=$2
-    local body=${3:-}
-
-    if [ -n "$body" ]; then
-        curl -s -k -b "$XUI_COOKIE" -c "$XUI_COOKIE" -X "$method" "$URL$path" \
-            --max-time 30 -H "Accept: application/json" \
-            -H "Content-Type: application/json" --data "$body" | tr -d '\0'
-    else
-        curl -s -k -b "$XUI_COOKIE" -c "$XUI_COOKIE" -X "$method" "$URL$path" \
-            --max-time 30 -H "Accept: application/json" | tr -d '\0'
-    fi
-}
-
-xui_logged_in() {
-    [ -f "$XUI_COOKIE" ] || return 1
-    local r=$(xui_api GET "/panel/api/inbounds/list")
-    echo "$r" | jq -e '.success == true' >/dev/null 2>&1
-}
-
-xui_save_conf() {
-    mkdir -p "$BASE_DIR"
-    cat > "$XUI_CONF" <<EOF
-URL=$URL
-USER=$USER
-PASS=$PASS
-EOF
-    chmod 600 "$XUI_CONF"
-}
-
-# xui_do_login URL USER PASS  -> 0 on success, 1 on failure (XUI_LAST_MSG holds panel message)
-xui_do_login() {
-    URL="$1"
-    USER="$2"
-    PASS="$3"
-    XUI_LAST_MSG=""
-    mkdir -p "$BASE_DIR"
-    rm -f "$XUI_COOKIE"
-
-    local resp=$(curl -s -k -c "$XUI_COOKIE" -X POST "$URL/login" \
-        --max-time 25 -H "Accept: application/json" \
-        --data-urlencode "username=$USER" \
-        --data-urlencode "password=$PASS" | tr -d '\0')
-
-    if echo "$resp" | jq -e '.success == true' >/dev/null 2>&1; then
-        return 0
-    fi
-
-    XUI_LAST_MSG=$(echo "$resp" | jq -r '.msg // empty' 2>/dev/null)
-    [ -z "$XUI_LAST_MSG" ] && XUI_LAST_MSG=$(echo "$resp" | head -c 120)
-    rm -f "$XUI_COOKIE"
-    return 1
-}
-
-xui_login() {
+xui_manage() {
     check_root
-    draw_header
-    echo -e "⏳ ${CYAN}Connecting to 3x-ui panel...${NC}"
-    mkdir -p "$BASE_DIR"
-
-    if [ -f "$XUI_CONF" ]; then
-        source "$XUI_CONF" 2>/dev/null || true
-        if [ -n "$URL" ]; then
-            echo -e "\n${GREEN}[+] Saved panel found:${NC} ${WHITE}$URL${NC}"
-            read -p "$(echo -e ${CYAN}"❓ Do you want to use the saved session? (Y/n): "${NC})" use_saved
-            if [[ -z "$use_saved" || "${use_saved,,}" == "y" ]]; then
-                if xui_logged_in; then
-                    echo -e "${GREEN}🟢 Login resumed successfully!${NC}"
-                    sleep 1
-                    xui_menu
-                    return
-                fi
-                echo -e "${YELLOW}[~] Session expired, logging in again...${NC}"
-                if xui_do_login "$URL" "$USER" "$PASS"; then
-                    echo -e "${GREEN}🟢 Login successful!${NC}"
-                    sleep 1
-                    xui_menu
-                    return
-                fi
-                echo -e "${RED}[!] Login failed${XUI_LAST_MSG:+ : $XUI_LAST_MSG}${NC}"
-                sleep 2
-            fi
-        fi
-    fi
-
-    echo -e "\n${YELLOW}[~] Panel details${NC}"
-    read -p "  Panel URL (e.g. https://1.2.3.4:2053) []: " p_url
-    read -p "  Admin username []: " p_user
-    read -s -p "  Admin password: " p_pass
-    echo ""
-
-    if [ -z "$p_url" ] || [ -z "$p_user" ]; then
-        echo -e "${RED}[!] URL and username are required.${NC}"; sleep 2; return
-    fi
-
-    p_url=$(xui_normalize_url "$p_url")
-
-    echo -e "${YELLOW}[~] Logging in...${NC}"
-    if xui_do_login "$p_url" "$p_user" "$p_pass"; then
-        xui_save_conf
-        echo -e "${GREEN}🟢 Login successful!${NC}"
-        sleep 1
-        xui_menu
-    else
-        echo -e "${RED}[!] Login failed${XUI_LAST_MSG:+ : $XUI_LAST_MSG}${NC}"
-        echo -e "${YELLOW}    Check URL / username / password (2FA must be disabled for this account).${NC}"
-        sleep 3
-    fi
-}
-
-xui_menu() {
-    while true; do
-        draw_header
-        echo -e "📌 ${MAGENTA}[ 3X-UI CONTROL PANEL ]${NC}"
-        echo -e "${BLUE}=============================================${NC}"
-        echo -e "  ${WHITE}Panel:${NC} ${CYAN}$URL${NC}"
-        echo -e "${BLUE}=============================================${NC}"
-        echo -e "  ${GREEN}[1]${NC} Auto-Extract Inbounds & Inject Tor Nodes"
-        echo -e "  ${RED}[2]${NC} Logout (Exit Panel)"
-        echo -e "  ${YELLOW}[0]${NC} Return to Main Menu"
-        echo -e "${BLUE}=============================================${NC}\n"
-        read -p "$(echo -e ${CYAN}"Selected option: "${NC})" panel_opt
-
-        if [ "$panel_opt" == "0" ]; then
-            break
-        elif [ "$panel_opt" == "2" ]; then
-            rm -f "$XUI_COOKIE" "$XUI_CONF"
-            echo -e "${GREEN}[+] Logged out.${NC}"
-            sleep 1
-            break
-        elif [ "$panel_opt" == "1" ]; then
-            xui_inject_nodes
-        fi
-    done
-}
-
-xui_inject_nodes() {
-    source "$XUI_CONF" 2>/dev/null || true
-    if [ -z "$URL" ]; then
-        echo -e "${RED}[!] No panel session. Please login again.${NC}"; sleep 2; return
-    fi
-
-    if ! xui_logged_in; then
-        echo -e "${YELLOW}[~] Session expired, re-login...${NC}"
-        if ! xui_do_login "$URL" "$USER" "$PASS"; then
-            echo -e "${RED}[!] Login failed${XUI_LAST_MSG:+ : $XUI_LAST_MSG}${NC}"; sleep 2; return
-        fi
-    fi
-
-    local installed=()
+    have python3 && have jq && have openssl || { err "python3, jq, openssl required"; return 1; }
+    local idx code name port nodes='[]'
     for idx in "${ORDER[@]}"; do
-        IFS=':' read -r code name out_port <<< "${NODES[$idx]}"
-        if [ -f "$BASE_DIR/node_${code}_${out_port}.conf" ]; then
-            installed+=("$idx")
-        fi
+        IFS=':' read -r code name port <<< "${NODES[$idx]}"
+        nodes=$(jq -c --arg code "$code" --arg name "$name" --arg flag "${EMOJIS[$code]}" --argjson port "$port" '. + [{code:$code,name:$name,flag:$flag,port:$port}]' <<< "$nodes") || return 1
     done
+    NODE_APP_BASE="$BASE_DIR" NODE_APP_DATA="$DATA_DIR" NODE_APP_STATE="$STATE_DIR" NODE_APP_NODES="$nodes" PYTHONIOENCODING=utf-8 python3 - <<'NODE_APP_XUI_PY'
+import copy, fcntl, json, os, re, socket, ssl, stat, subprocess, sys, tempfile, termios, time, tty
+from contextlib import contextmanager
+import urllib.error, urllib.parse, urllib.request
 
-    if [ ${#installed[@]} -eq 0 ]; then
-        echo -e "\n${RED}[!] No installed Tor nodes found. Please install nodes first.${NC}"; sleep 2; return
-    fi
+class PanelError(Exception): pass
 
-    echo -e "\n📌 ${MAGENTA}[ INSTALLED NODES TO ADD ]${NC}"
-    echo -e "${BLUE}──────────────────────────────────────────────────────────────────${NC}"
-    for idx in "${installed[@]}"; do
-        IFS=':' read -r code name out_port <<< "${NODES[$idx]}"
-        printf "  ${CYAN}[%s]${NC} %s %-18s \tTorPort:${MAGENTA}%s${NC}\n" "$idx" "${EMOJIS[$code]}" "$name" "$out_port"
-    done
-    echo -e "${BLUE}──────────────────────────────────────────────────────────────────${NC}"
+def color(code, text):
+    if sys.stdout.isatty() and not os.environ.get('NO_COLOR') and os.environ.get('TERM') != 'dumb':
+        return '\033[' + code + 'm' + text + '\033[0m'
+    return text
 
-    local selected_nodes=()
-    read -p "$(echo -e ${CYAN}"Select Node IDs to add to Panel (e.g. 01,05) or type 'all' [Default: all]: "${NC})" user_selection
+def header(title, status=None):
+    print('\n' + color('1;35', ' ╔════════════════════════════════════════════════════════╗'))
+    print(color('1;35', ' ║') + color('1;36', '  ' + title[:54].ljust(54)) + color('1;35', '║'))
+    if status is not None:
+        api='CONNECTED' if status['api'] else 'FAILED'
+        cert='VERIFIED' if status['certificate'] else 'NOT VERIFIED'
+        plain='  Status: API ' + api + '  |  TLS: ' + cert
+        styled=('  ' + color('1;36', 'Status:') + ' API '
+                + color('1;32' if status['api'] else '1;31', api) + '  |  TLS: '
+                + color('1;32' if status['certificate'] else '1;33', cert))
+        print(color('1;35', ' ║') + styled + ' ' * max(0, 56-len(plain)) + color('1;35', '║'))
+    print(color('1;35', ' ╚════════════════════════════════════════════════════════╝'))
+    print()
 
-    if [[ -z "$user_selection" || "${user_selection,,}" == "all" ]]; then
-        selected_nodes=("${installed[@]}")
-    else
-        IFS=',' read -ra SEL_ADDR <<< "$user_selection"
-        for s in "${SEL_ADDR[@]}"; do
-            local clean_s=$(echo "$s" | sed 's/^0*//' | tr -d ' ')
-            if [ -n "$clean_s" ]; then
-                local p_idx=$(printf "%02d" "$clean_s" 2>/dev/null)
-                local is_installed=0
-                for inst_node in "${installed[@]}"; do
-                    if [[ "$inst_node" == "$p_idx" ]]; then is_installed=1; break; fi
-                done
-                if [[ $is_installed -eq 1 ]]; then
-                    local is_duplicate=0
-                    for sel_node in "${selected_nodes[@]}"; do
-                        if [[ "$sel_node" == "$p_idx" ]]; then is_duplicate=1; break; fi
-                    done
-                    [[ $is_duplicate -eq 0 ]] && selected_nodes+=("$p_idx")
-                else
-                    echo -e "${YELLOW}[!] Node ID $p_idx is not installed or invalid. Skipping...${NC}"
-                fi
-            fi
-        done
-    fi
+def choice(label, text, style=None):
+    # Keep option numbering and arrows identical in the shell and Python menus.
+    print('  ' + color('1;36', '[' + label + ']') + color('1;37', ' »') + ' ' + text)
 
-    if [ ${#selected_nodes[@]} -eq 0 ]; then
-        echo -e "\n${RED}[!] No valid nodes selected. Returning to menu...${NC}"; sleep 2; return
-    fi
+def separator():
+    print(color('1;34', '  ' + '─' * 54))
 
-    echo -e "\n${YELLOW}[~] Fetching inbounds from 3x-ui...${NC}"
-    local INB_FILE="$BASE_DIR/xui_inbounds.json"
-    local list_resp=$(xui_api GET "/panel/api/inbounds/list")
-    if ! echo "$list_resp" | jq -e '.success == true' >/dev/null 2>&1; then
-        echo -e "${RED}[!] Could not read inbounds list from panel.${NC}"
-        echo -e "${YELLOW}    Response: $(echo "$list_resp" | head -c 160)${NC}"
-        read -p "$(echo -e ${WHITE}"Press [Enter] to return..."${NC})"
-        return
-    fi
-    echo "$list_resp" | jq -c '.obj // []' > "$INB_FILE"
-    local inb_count=$(jq 'length' "$INB_FILE" 2>/dev/null || echo 0)
+def clean_input(raw):
+    if '\ufffd' in raw or any(0xDC80 <= ord(ch) <= 0xDCFF for ch in raw):
+        raise PanelError('Invalid UTF-8 terminal input; switch to an English keyboard and try again.')
+    return raw.strip()
 
-    if [ "$inb_count" -eq 0 ]; then
-        echo -e "${RED}[!] No inbound found on the panel.${NC}"
-        echo -e "${YELLOW}    Create at least one inbound in 3x-ui first, then run this again.${NC}"
-        read -p "$(echo -e ${WHITE}"Press [Enter] to return..."${NC})"
-        return
-    fi
 
-    echo -e "\n📌 ${MAGENTA}[ SELECT INBOUND TO CLONE FROM ]${NC}"
-    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────${NC}"
-    printf "  ${WHITE}#    Port     Protocol      Network    Security    Remark${NC}\n"
-    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────${NC}"
+def read_secret(prompt):
+    # API tokens are ASCII. Read from the terminal without echo and show one
+    # asterisk per byte. Never fall back to visibly echoing a secret.
+    if not sys.stdin.isatty(): raise PanelError('A terminal is required for secure token entry.')
+    fd=sys.stdin.fileno()
+    try:
+        original=termios.tcgetattr(fd)
+    except (termios.error, OSError) as exc:
+        raise PanelError('Secure terminal input is unavailable.') from exc
+    chars=bytearray(); bad=False
+    try:
+        tty.setcbreak(fd)
+        print(prompt,end='',flush=True)
+        while True:
+            c=os.read(fd,1)
+            if not c or c==b'\x04': raise EOFError('Token entry cancelled.')
+            if c in (b'\n',b'\r'): break
+            if c in (b'\x7f',b'\b'):
+                if chars:
+                    chars.pop()
+                    print('\b \b',end='',flush=True)
+                continue
+            if c==b'\x03': raise KeyboardInterrupt
+            if 32 <= c[0] <= 126:
+                chars.extend(c)
+                print('*',end='',flush=True)
+            else:
+                bad=True
+    finally:
+        termios.tcsetattr(fd,termios.TCSADRAIN,original)
+        print('',flush=True)
+    if bad:
+        raise PanelError('The token must contain ASCII characters only; try again.')
+    return chars.decode('ascii')
 
-    local i port proto net sec remark
-    for ((i=0; i<inb_count; i++)); do
-        port=$(jq -r ".[$i].port // empty" "$INB_FILE")
-        proto=$(jq -r ".[$i].protocol // empty" "$INB_FILE")
-        net=$(jq -r ".[$i].streamSettings | if type==\"string\" then (fromjson? // {}) else . end | .network // \"tcp\"" "$INB_FILE" 2>/dev/null)
-        sec=$(jq -r ".[$i].streamSettings | if type==\"string\" then (fromjson? // {}) else . end | .security // \"none\"" "$INB_FILE" 2>/dev/null)
-        remark=$(jq -r ".[$i].remark // empty" "$INB_FILE")
-        printf "  ${CYAN}[%d]${NC}  %-8s %-13s %-10s %-11s %s\n" "$((i+1))" "$port" "$proto" "$net" "$sec" "$remark"
-    done
-    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────${NC}"
-    echo -e "  ${RED}[0] Go Back${NC}"
-    echo -e "${BLUE}────────────────────────────────────────────────────────────────────────────${NC}"
+def obj(value):
+    return json.loads(value) if isinstance(value, str) else value
 
-    read -p "$(echo -e ${CYAN}"Select inbound to clone (e.g. 1): "${NC})" inb_sel
-    if [ "$inb_sel" == "0" ] || [ -z "$inb_sel" ]; then return; fi
-    if ! [[ "$inb_sel" =~ ^[0-9]+$ ]] || [ "$inb_sel" -gt "$inb_count" ]; then
-        echo -e "${RED}[!] Invalid selection.${NC}"; sleep 2; return
-    fi
+def require(result):
+    if not isinstance(result, dict) or result.get('success') is not True:
+        raise PanelError('Panel rejected request: ' + str(result.get('msg', 'invalid response') if isinstance(result, dict) else 'invalid response'))
+    return result.get('obj')
 
-    local tpl_idx=$((inb_sel - 1))
-    local tpl_proto=$(jq -r ".[$tpl_idx].protocol // \"vless\"" "$INB_FILE")
-    local tpl_settings=$(jq -c ".[$tpl_idx].settings | if type==\"string\" then . else tojson end" "$INB_FILE")
-    local tpl_stream=$(jq -c ".[$tpl_idx].streamSettings | if type==\"string\" then . else tojson end" "$INB_FILE")
-    local tpl_sniff=$(jq -c ".[$tpl_idx].sniffing | if type==\"string\" then . elif type==\"object\" then tojson else \"{}\" end" "$INB_FILE")
+class Panel:
+    def __init__(self, url, token):
+        u = urllib.parse.urlsplit(url.strip())
+        if u.scheme != 'https' or not u.hostname or u.username or u.password or u.query or u.fragment:
+            raise PanelError('Use an HTTPS panel base URL, without /panel, credentials or query.')
+        self.base = url.rstrip('/')
+        if u.path.rstrip('/').endswith('/panel'):
+            self.base = self.base[:-6].rstrip('/')
+        self.domain = u.hostname
+        self.token = token
+        self.opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl.create_default_context()), NoRedirect())
+    def call(self, endpoint, data=None):
+        url = self.base + '/panel/api/' + endpoint
+        headers = {'Authorization': 'Bearer ' + self.token, 'Accept':'application/json', 'X-Requested-With':'XMLHttpRequest'}
+        if data is not None:
+            headers['Content-Type']='application/x-www-form-urlencoded'
+            data = urllib.parse.urlencode(data).encode()
+        request = urllib.request.Request(url, data=data, headers=headers)
+        try:
+            with self.opener.open(request, timeout=35) as response:
+                raw = response.read(8*1024*1024+1)
+                if len(raw) > 8*1024*1024: raise PanelError('Panel response too large')
+                return require(json.loads(raw))
+        except UnicodeDecodeError as exc:
+            raise PanelError('Panel API returned invalid UTF-8 (' + endpoint + '); no changes were made.') from exc
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                raise PanelError('Access denied (HTTP ' + str(exc.code) + '); check the API token and admin permissions.') from exc
+            if exc.code == 404:
+                raise PanelError('API not found (HTTP 404); check the URL, base path and panel version.') from exc
+            raise PanelError('Panel API error (HTTP ' + str(exc.code) + ', ' + endpoint + ').') from exc
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, ssl.SSLCertVerificationError):
+                raise PanelError('Panel HTTPS certificate is invalid or does not match the domain.') from exc
+            raise PanelError('Panel connection failed; check the domain, port and network.') from exc
+        except (ValueError, OSError) as exc:
+            raise PanelError('Panel API returned an unreadable response (' + endpoint + ').') from exc
+    def inbounds(self):
+        result = obj(self.call('inbounds/list'))
+        if not isinstance(result, list): raise PanelError('Unsupported inbound API response')
+        return result
+    def template(self):
+        wrapper = obj(self.call('xray/', {}))
+        if not isinstance(wrapper,dict) or 'xraySetting' not in wrapper: raise PanelError('Unsupported Xray template API response')
+        config = obj(wrapper['xraySetting'])
+        if not isinstance(config,dict) or not isinstance(config.get('outbounds'),list) or not isinstance(config.get('routing',{}).get('rules'),list):
+            raise PanelError('Unsupported Xray configuration shape')
+        return config, wrapper.get('outboundTestUrl','')
+    def save(self, config, testurl):
+        self.call('xray/update', {'xraySetting':json.dumps(config,ensure_ascii=False), 'outboundTestUrl':testurl})
+    def add(self, inbound):
+        data = {k: json.dumps(v,ensure_ascii=False) if isinstance(v,(dict,list)) else str(v).lower() if isinstance(v,bool) else str(v) for k,v in inbound.items()}
+        result = obj(self.call('inbounds/add',data))
+        if not isinstance(result,dict) or not isinstance(result.get('id'),int): raise PanelError('Panel did not return the created inbound ID; inspect panel manually')
+        return result
+    def delete(self, ident): self.call('inbounds/del/'+str(ident), {})
 
-    # --- existing ports (to avoid collisions) ---
-    local used_ports=" $(jq -r '.[].port' "$INB_FILE" | tr '\n' ' ' ) "
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise PanelError('Panel redirected request; verify the base path. No token was forwarded.')
 
-    echo -e "\n${YELLOW}[~] Reading Xray configuration from panel...${NC}"
-    local XRAY_FILE="$BASE_DIR/xui_xray_template.json"
-    local xray_resp=$(xui_api POST "/panel/xray/")
-    local xray_test_url=$(echo "$xray_resp" | jq -r '.obj.outboundTestUrl // empty' 2>/dev/null)
-    [ -z "$xray_test_url" ] && xray_test_url="https://www.google.com/generate_204"
+def check_cert(panel):
+    files = obj(panel.call('server/getWebCertFiles'))
+    if not isinstance(files,dict): raise PanelError('Certificate API is not supported')
+    cert, key = files.get('webCertFile',''), files.get('webKeyFile','')
+    if not cert or not key or not os.path.isfile(cert) or not os.path.isfile(key):
+        raise PanelError('Panel certificate/key paths are missing or inaccessible on this server')
+    def openssl(*args):
+        try:
+            result = subprocess.run(['openssl',*args],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,check=False,timeout=10)
+        except subprocess.TimeoutExpired as exc:
+            raise PanelError('Certificate check timed out; panel key may be locked.') from exc
+        if result.returncode: raise PanelError('TLS certificate or key validation failed')
+        return result.stdout
+    openssl('x509','-in',cert,'-noout','-checkend','86400','-checkhost',panel.domain)
+    cp = openssl('x509','-in',cert,'-pubkey','-noout')
+    kp = openssl('pkey','-in',key,'-pubout')
+    if cp != kp: raise PanelError('Panel TLS key does not match certificate')
+    return cert,key
 
-    echo "$xray_resp" | jq -c '.obj.xraySetting | if type=="string" then (fromjson? // {}) else . end' > "$XRAY_FILE" 2>/dev/null
-    if ! jq -e 'type == "object" and length > 0' "$XRAY_FILE" >/dev/null 2>&1; then
-        echo -e "${RED}[!] Could not read the Xray configuration (outbounds/routing) from the panel.${NC}"
-        echo -e "${YELLOW}    Nothing was changed. Response: $(echo "$xray_resp" | head -c 160)${NC}"
-        read -p "$(echo -e ${WHITE}"Press [Enter] to return..."${NC})"
-        return
-    fi
 
-    echo -e "${YELLOW}[~] Preparing Outbounds & Routing rules in memory...${NC}"
-    local NODES_OUT="$BASE_DIR/xui_new_inbounds.json"
-    echo "[]" > "$NODES_OUT"
-    local prepared=0
+def check_connection(panel, verbose=True):
+    if verbose:
+        header('CONNECTION CHECK')
+        print('  ' + color('1;36', '[*]') + ' Checking HTTPS and API connection ...', flush=True)
+    try:
+        inbounds=panel.inbounds()
+    except (PanelError, OSError, ValueError) as exc:
+        if verbose: print('  ' + color('1;31', '[X]') + ' API connection failed.')
+        raise PanelError('Connection failed: ' + str(exc)) from exc
+    if verbose:
+        print('  ' + color('1;32', '[+]') + ' HTTPS and API connection: SUCCESS')
+        print('  ' + color('1;36', '[i]') + ' Panel: ' + panel.domain)
+        print('  ' + color('1;36', '[i]') + ' Inbounds at time of check: ' + str(len(inbounds)))
+        print('  ' + color('1;36', '[i]') + ' Write access was not tested; an admin token is required.')
+    try:
+        check_cert(panel)
+    except (PanelError, OSError, ValueError) as exc:
+        if verbose:
+            print('  ' + color('1;33', '[!]') + ' Inbound TLS certificate verification failed: ' + str(exc))
+            print('  ' + color('1;33', '[!]') + ' Check the panel certificate before creating inbounds.')
+        return {'api':True, 'certificate':False}
+    if verbose: print('  ' + color('1;32', '[+]') + ' Panel certificate and key for inbound TLS: VERIFIED')
+    return {'api':True, 'certificate':True}
 
-    for idx in "${selected_nodes[@]}"; do
-        IFS=':' read -r code name out_port <<< "${NODES[$idx]}"
-        local emoji="${EMOJIS[$code]}"
-        local safe_name=$(echo "$name" | tr -d ' ' | tr -cd 'a-zA-Z0-9-')
-        local new_remark="$emoji $name"
+def broad(rule):
+    keys=('inboundTag','domain','ip','port','sourcePort','source','user','protocol','attrs')
+    return not any(rule.get(k) for k in keys)
 
-        if jq -e --arg r "$new_remark" '.[]? | select(.remark == $r)' "$INB_FILE" >/dev/null 2>&1; then
-            echo -e "  ⚠️  ${YELLOW}$emoji $name is already configured in panel. Skipping to prevent duplicate...${NC}"
-            continue
-        fi
+def build(code, name, flag, socks, port, domain, cert, key):
+    itag, otag = 'node-app-in-'+code, 'node-app-'+code
+    inbound={'remark':flag+' '+name,'enable':True,'listen':'','port':port,'protocol':'vless','tag':itag,
+             'settings':{'clients':[],'decryption':'none'},
+             'streamSettings':{'network':'tcp','security':'tls','tcpSettings':{'header':{'type':'none'}},
+                               'tlsSettings':{'serverName':domain,'minVersion':'1.2','maxVersion':'1.3',
+                                              'cipherSuites':'','rejectUnknownSni':False,'disableSystemRoot':False,
+                                              'enableSessionResumption':False,'alpn':['h2','http/1.1'],
+                                              'settings':{'fingerprint':'chrome'},
+                                              'certificates':[{'certificateFile':cert,'keyFile':key,
+                                                               'ocspStapling':0,'oneTimeLoading':False,
+                                                               'usage':'encipherment','buildChain':False}]}},
+             'sniffing':{'enabled':False}}
+    outbound={'tag':otag,'protocol':'socks','settings':{'servers':[{'address':'127.0.0.1','port':socks}]}}
+    rule={'type':'field','inboundTag':[itag],'outboundTag':otag}
+    return inbound,outbound,rule
 
-        local rand_port in_tag out_tag
-        out_tag="${code}-${safe_name}-OUT-${out_port}"
-        while true; do
-            rand_port=$(( RANDOM % 6000 + 3000 ))
-            in_tag="inbound-${rand_port}"
-            if [[ "$used_ports" != *" $rand_port "* ]] \
-               && ! jq -e --arg t "$out_tag" '.outbounds[]? | select(.tag == $t)' "$XRAY_FILE" >/dev/null 2>&1 \
-               && ! jq -e --arg t "$in_tag" '.routing.rules[]? | select(.inboundTag? // [] | index($t))' "$XRAY_FILE" >/dev/null 2>&1; then
+def alloc_port(reserved):
+    for port in range(20000,60000):
+        if port in reserved: continue
+        try:
+            with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as sock:
+                sock.bind(('0.0.0.0',port))
+            reserved.add(port)
+            return port
+        except OSError: continue
+    raise PanelError('No free TCP port in 20000..59999')
+
+def atomic(path, data):
+    os.makedirs(os.path.dirname(path),mode=0o700,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix='.node-app-',dir=os.path.dirname(path),text=True)
+    try:
+        with os.fdopen(fd,'w',encoding='utf-8') as f:
+            os.fchmod(f.fileno(),0o600); json.dump(data,f,ensure_ascii=False,indent=2); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+
+
+def credential_directory(root, create=False):
+    folder=os.path.join(root, 'private')
+    if create:
+        try: os.mkdir(folder, 0o700)
+        except FileExistsError: pass
+    try: info=os.lstat(folder)
+    except FileNotFoundError: return None
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise PanelError('Private directory must be a real directory owned by the current user with mode 700: ' + folder)
+    return folder
+
+def load_credentials(root):
+    folder=credential_directory(root)
+    if folder is None: return None
+    path=os.path.join(folder, 'xui-credentials.json')
+    try:
+        fd=os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError: return None
+    except OSError as exc: raise PanelError('Cannot safely open credentials file; symlinks are not allowed.') from exc
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > 16384:
+            raise PanelError('Unsafe credentials file owner or permissions; use mode 600.')
+        with os.fdopen(fd,'r',encoding='utf-8') as f:
+            fd=-1
+            data=json.load(f)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise PanelError('Credentials file is corrupt; back it up. It was not overwritten.') from exc
+    finally:
+        if fd!=-1: os.close(fd)
+    if not isinstance(data,dict) or not isinstance(data.get('url'),str) or not isinstance(data.get('token'),str):
+        raise PanelError('Credentials file has an invalid format; no changes were made.')
+    if not data['url'] or not data['token'] or len(data['token'])>4096 or any(ord(c)<33 or ord(c)>126 for c in data['token']):
+        raise PanelError('Saved URL or token is invalid; no changes were made.')
+    return data
+
+def save_credentials(root, url, token):
+    folder=credential_directory(root, create=True)
+    # Refuse to overwrite a pre-existing unsafe or corrupt credential file.
+    load_credentials(root)
+    atomic(os.path.join(folder, 'xui-credentials.json'), {'url':url, 'token':token})
+
+def delete_credentials(root):
+    if load_credentials(root) is None: return False
+    os.unlink(os.path.join(root, 'private', 'xui-credentials.json'))
+    return True
+
+def backup(root, config, inbounds):
+    folder=os.path.join(root,'xui-backups'); os.makedirs(folder,mode=0o700,exist_ok=True)
+    path=os.path.join(folder,time.strftime('%Y%m%d-%H%M%S')+'-'+str(time.time_ns())+'.json')
+    atomic(path,{'xray':config,'inbounds':inbounds})
+    print('  ' + color('1;36', '[backup]') + ' ' + path)
+
+def fixed_nodes():
+    # A country is usable when its Tor instance is configured on disk and its
+    # SOCKS port answers. layout: BASE/node_<CODE>_<PORT>.conf + DATA/<CODE>_<PORT>/last_ip.txt
+    base=os.environ['NODE_APP_BASE']; data=os.environ.get('NODE_APP_DATA') or base
+    nodes=json.loads(os.environ['NODE_APP_NODES'])
+    result={}
+    for n in nodes:
+        code=n['code']; port=n['port']
+        conf=os.path.join(base,f'node_{code}_{port}.conf')
+        try:
+            with open(conf, encoding='utf-8') as f: cfg=f.read()
+        except OSError: continue
+        if not re.search(r'^SocksPort\s+0\.0\.0\.0:'+str(port)+r'\s*$',cfg,re.M): continue
+        if not re.search(r'^ExitNodes\s+\{'+code+r'\}\s*$',cfg,re.M): continue
+        try:
+            with socket.create_connection(('127.0.0.1',port),timeout=1): pass
+        except OSError: continue
+        result[code]=n
+    return result
+
+def stable_inbounds(items):
+    # Traffic counters change continuously and are not configuration edits.
+    keys=('id','tag','port','protocol','enable','settings','streamSettings')
+    return sorted([{k:obj(i.get(k)) if k in ('settings','streamSettings') and i.get(k) is not None else i.get(k) for k in keys} for i in items], key=lambda i: i.get('id') or 0)
+
+def get_choices(prompt, options):
+    codes=sorted(options)
+    header('SELECT COUNTRIES')
+    if not codes:
+        print('  [!] No countries are available to select.')
+        return []
+    for number, code in enumerate(codes, 1):
+        item=options[code]
+        name=item.get('name', code) if isinstance(item,dict) else code
+        flag=item.get('flag', '') if isinstance(item,dict) else ''
+        choice(str(number).zfill(2), (flag + ' ' if flag else '') + code + ' - ' + name, '1;36')
+    separator()
+    choice('99', 'All countries (ALL)', '1;33')
+    choice('0', 'Back', '1;31')
+    print('\n  Example: 1,3 or US,CA  |  ALL = all countries')
+    raw=clean_input(input('  ' + prompt + ' [0 / 99 / codes]: ')).upper()
+    if not raw or raw=='0': return []
+    if raw in ('ALL','99'): return codes
+    chosen=[]
+    for part in re.split(r'[\s,،]+',raw):
+        if not part: continue
+        if part.isascii() and part.isdigit() and 1 <= int(part) <= len(codes):
+            code=codes[int(part)-1]
+        else:
+            code=part
+        if code not in options: raise PanelError('Invalid selection: ' + part + '; no changes were made.')
+        if code not in chosen: chosen.append(code)
+    return chosen
+
+def load_state(path, panel):
+    if not os.path.exists(path): return {'panel':panel.base,'countries':{}}
+    try:
+        with open(path, encoding='utf-8') as f: state=json.load(f)
+    except UnicodeDecodeError as exc:
+        raise PanelError('State file is not valid UTF-8: ' + path + '. Back up the file; do not delete it.') from exc
+    if state.get('panel') != panel.base or not isinstance(state.get('countries'),dict):
+        raise PanelError('State belongs to another panel or is invalid; no changes made')
+    return state
+
+def add_countries(panel, root, state, path, codes, nodes):
+    codes=list(dict.fromkeys(codes))
+    if not codes: return
+    results={c:('not added','not processed') for c in codes}
+    def report():
+        header('ADD COUNTRIES REPORT')
+        for code in codes:
+            label,reason=results[code]
+            print('  {}  |  {}{}'.format(code,label,('  |  '+reason) if reason else ''))
+    try:
+        ins=panel.inbounds(); config,testurl=panel.template()
+        tags={x.get('tag') for x in ins}; outs={x.get('tag') for x in config['outbounds']}
+        rules=config['routing']['rules']; new_codes=[]; stale={}
+        for c in codes:
+            itag='node-app-in-'+c; otag='node-app-'+c
+            matched_in=[i for i in ins if i.get('tag')==itag]
+            matched_out=[o for o in config['outbounds'] if o.get('tag')==otag]
+            related=[r for r in rules if r.get('outboundTag')==otag or r.get('inboundTag')==itag or
+                     (isinstance(r.get('inboundTag'),list) and itag in r['inboundTag'])]
+            rec=state['countries'].get(c)
+            if c in state['countries']:
+                if not isinstance(rec,dict) or rec.get('phase')!='complete':
+                    results[c]=('not added','incomplete saved state; inspect panel and backup'); continue
+                exact=[r for r in related if r.get('inboundTag')==[itag] and r.get('outboundTag')==otag]
+                if (rec.get('inboundTag')==itag and rec.get('outboundTag')==otag and len(matched_in)==1
+                    and len(matched_out)==1 and len(exact)==1 and matched_in[0].get('id')==rec.get('id')
+                    and matched_in[0].get('port')==rec.get('port')):
+                    results[c]=('already exists','skipped without changes'); continue
+                # Recreate only when all known managed objects and the recorded ID are absent.
+                # An ID reused by another inbound or any remaining tag/rule is ambiguous.
+                if (rec.get('inboundTag')==itag and rec.get('outboundTag')==otag
+                    and not matched_in and not matched_out and not related
+                    and not any(i.get('id')==rec.get('id') for i in ins)):
+                    stale[c]=copy.deepcopy(rec); new_codes.append(c); continue
+                results[c]=('not added','existing objects or saved state differ; review required'); continue
+            if matched_in or matched_out or related:
+                results[c]=('not added','conflicting unmanaged tag or route; review required'); continue
+            new_codes.append(c)
+        already=[c for c in codes if results[c][0]=='already exists']
+        if already: print('  '+color('1;36','[i]')+' Already managed; skipping: '+', '.join(already))
+        if not new_codes:
+            print('  [i] No new countries can be added; existing settings are unchanged.'); return
+        if any(broad(x) for x in rules):
+            for c in new_codes: results[c]=('not added','broad routing rule may shadow new routes')
+            return
+        try: cert,key=check_cert(panel)
+        except (PanelError,OSError,ValueError) as exc:
+            for c in new_codes: results[c]=('not added','TLS certificate check failed: '+str(exc))
+            return
+        used={x.get('port') for x in ins if isinstance(x.get('port'),int)};plans=[]
+        for c in new_codes:
+            try:
+                n=nodes[c]; p=alloc_port(used)
+                plans.append((c,build(c,n['name'],n['flag'],n['port'],p,panel.domain,cert,key)))
+                results[c]=('not added','awaiting confirmation')
+            except (PanelError,OSError,ValueError,KeyError,TypeError) as exc:
+                results[c]=('not added','planning failed: '+str(exc))
+        if not plans: return
+        header('CONFIRM ADD')
+        for c,(ib,_,_) in plans:
+            print('  '+color('1;32',c)+'  |  inbound: '+str(ib['port'])+'  ->  SOCKS: '+str(nodes[c]['port']))
+            if c in stale: print('    [i] Old managed objects and ID are absent; recreate and replace stale state.')
+        print('\n  [!] Xray may reload or restart; no clients will be created.')
+        if clean_input(input('  Type YES to confirm: ')).lower()!='yes':
+            for c,_ in plans: results[c]=('not added','cancelled')
+            return
+        backup(root,config,ins)
+        if stale:
+            backup_dir=os.path.join(root,'xui-backups')
+            atomic(os.path.join(backup_dir,'state-'+str(time.time_ns())+'.json'),state)
+        fresh,_=panel.template()
+        if fresh!=config or stable_inbounds(panel.inbounds())!=stable_inbounds(ins):
+            for c,_ in plans: results[c]=('not added','panel changed during confirmation; retry')
+            return
+        for idx,(code,(ib,out,rule)) in enumerate(plans):
+            try:
+                # API failure may occur after the server committed a write. Never
+                # continue to another mutation when the result is uncertain.
+                result=panel.add(ib); ident=result['id']
+                if result.get('tag')!=ib['tag']:
+                    raise PanelError('panel returned unexpected tag for inbound '+str(ident))
+                state['countries'][code]={'id':ident,'inboundTag':ib['tag'],'outboundTag':out['tag'],'port':ib['port'],'phase':'inbound-created'}
+                atomic(path,state)
+                new=copy.deepcopy(config); new['outbounds'].append(out); new['routing']['rules'].append(rule)
+                fresh,_=panel.template()
+                if fresh!=config: raise PanelError('Xray template changed; refusing to overwrite')
+                panel.save(new,testurl)
+                actual,_=panel.template()
+                if actual!=new: raise PanelError('Xray update not confirmed')
+                state['countries'][code]['phase']='complete';atomic(path,state);config=new
+                results[code]=('added','')
+                print('  '+color('1;32','[+]')+' '+code+' added.')
+            except (PanelError,OSError,ValueError,KeyError,TypeError) as exc:
+                results[code]=('not added','possibly partial; inspect panel and backup: '+str(exc))
+                for later,_ in plans[idx+1:]: results[later]=('not added','stopped after uncertain panel change')
                 break
-            fi
-        done
-        used_ports="${used_ports}${rand_port} "
+    except (PanelError,OSError,ValueError,KeyError,TypeError) as exc:
+        for c in codes:
+            if results[c][1] in ('not processed','awaiting confirmation'):
+                results[c]=('not added','panel or backup error: '+str(exc))
+    finally:
+        report()
 
-        # socks outbound -> local Tor instance
-        jq --arg t "$out_tag" --arg p "$out_port" \
-           'if has("outbounds") and (.outbounds | type) == "array" then . else .outbounds = [] end
-            | .outbounds += [{"tag": $t, "protocol": "socks", "settings": {"servers": [{"address": "127.0.0.1", "port": ($p|tonumber)}]}}]' \
-           "$XRAY_FILE" > tmp.json && mv tmp.json "$XRAY_FILE"
 
-        # routing rule: this inbound -> that socks outbound
-        jq --arg intag "$in_tag" --arg outtag "$out_tag" \
-           'if has("routing") and (.routing | type) == "object" then . else .routing = {"rules": []} end
-            | if (.routing.rules | type) == "array" then . else .routing.rules = [] end
-            | .routing.rules += [{"type": "field", "inboundTag": [$intag], "outboundTag": $outtag}]' \
-           "$XRAY_FILE" > tmp.json && mv tmp.json "$XRAY_FILE"
+def del_countries(panel, root, state, path, codes):
+    if not codes: return
+    ins=panel.inbounds(); config,testurl=panel.template()
+    rules=config['routing']['rules']; outbounds=config['outbounds']; plans=[]; blocked=[]
+    def countref(value, tag):
+        if isinstance(value,dict): return sum(countref(v,tag) for v in value.values())
+        if isinstance(value,list): return sum(countref(v,tag) for v in value)
+        return int(isinstance(value,str) and value==tag)
+    for c in dict.fromkeys(codes):
+        rec=state['countries'].get(c)
+        if not isinstance(rec,dict) or rec.get('outboundTag')!='node-app-'+c:
+            blocked.append((c,'invalid recorded outbound tag')); continue
+        otag=rec['outboundTag']; matching_out=[o for o in outbounds if o.get('tag')==otag]
+        linked=[r for r in rules if r.get('outboundTag')==otag]
+        issue=None; tags=[]
+        if len(matching_out)>1: issue='duplicate outbound tags'
+        for rule in linked:
+            candidate=rule.get('inboundTag')
+            if not isinstance(candidate,list) or not candidate or not all(isinstance(t,str) and t for t in candidate):
+                issue='route is broad or has invalid inbound tags'; break
+            if set(rule)-{'type','inboundTag','outboundTag'} or rule.get('type','field')!='field':
+                issue='route has additional matching conditions'; break
+            tags.extend(candidate)
+        if not linked:
+            # Only the exact recorded inbound tag is eligible without a route.
+            itag=rec.get('inboundTag')
+            if itag!='node-app-in-'+c: issue='missing route and unrecognized recorded inbound tag'
+            else: tags=[itag]
+        tags=list(dict.fromkeys(tags)); matched=[]
+        for tag in tags:
+            found=[i for i in ins if i.get('tag')==tag]
+            if len(found)>1: issue='multiple inbounds share tag '+tag; break
+            if not found: continue
+            inbound=found[0]
+            if not isinstance(inbound.get('id'),int): issue='inbound has invalid ID'; break
+            settings=obj(inbound.get('settings') or {})
+            if not isinstance(settings,dict) or not isinstance(settings.get('clients',[]),list):
+                issue='inbound has invalid client settings'; break
+            # Refuse to remove an inbound referenced by any other route.
+            if any(r not in linked and (r.get('inboundTag')==tag or
+                   (isinstance(r.get('inboundTag'),list) and tag in r['inboundTag'])) for r in rules):
+                issue='inbound '+tag+' is used by another route'; break
+            matched.append((inbound,len(settings.get('clients',[]))))
+        # Other references to the outbound must not be silently overwritten.
+        if matching_out and countref(config,otag)!=1+len(linked): issue='outbound has additional references'
+        if issue: blocked.append((c,issue)); continue
+        plans.append({'code':c,'outbound':otag,'routes':linked,'inbounds':matched})
+    # Never delete the same inbound twice or across different selected countries.
+    owners={}
+    for plan in plans:
+        for inbound,_ in plan['inbounds']:
+            owners.setdefault(inbound['id'],[]).append(plan['code'])
+    shared={c for cs in owners.values() if len(cs)>1 for c in cs}
+    if shared:
+        blocked.extend((c,'inbound shared by selected countries') for c in sorted(shared))
+        plans=[plan for plan in plans if plan['code'] not in shared]
+    if blocked:
+        print('  '+color('1;33','[!]')+' Skipped because identification is unsafe:')
+        for c,issue in blocked: print('      '+c+': '+issue)
+    if not plans:
+        print('  [i] No selected countries can be safely identified; no changes made.'); return
+    header('CONFIRM DELETE')
+    print('  [!] Listed inbounds and their routes/outbounds will be deleted.')
+    print('  [!] No Delete All Clients API is called. Clients lose access through these inbounds.')
+    print('  [!] 3x-ui 3.12 detaches clients; other versions may differ. Back up the panel first.')
+    print('  [!] Failure may leave partial changes; inspect the panel and backup before retrying.')
+    for plan in plans:
+        print('  '+plan['code']+' | outbound: '+plan['outbound']+' | routes: '+str(len(plan['routes'])))
+        if not plan['inbounds']: print('    No linked inbound found; remaining managed objects/state will be removed.')
+        for inbound,count in plan['inbounds']:
+            print('    inbound ID: {} | tag: {} | port: {} | clients: {}'.format(inbound['id'],inbound.get('tag','?'),inbound.get('port','?'),count))
+    print('  [!] Xray may reload; this action can interrupt connected users.')
+    if clean_input(input('  Type YES to confirm: ')).lower()!='yes':
+        print('  Operation cancelled.'); return
+    backup(root,config,ins)
+    fresh,_=panel.template()
+    if fresh!=config or stable_inbounds(panel.inbounds())!=stable_inbounds(ins):
+        raise PanelError('Panel changed during confirmation; no changes made; retry.')
+    for plan in plans:
+        c=plan['code']; rec=state['countries'][c]; new=copy.deepcopy(config)
+        new['routing']['rules']=[r for r in new['routing']['rules'] if r not in plan['routes']]
+        new['outbounds']=[o for o in new['outbounds'] if o.get('tag')!=plan['outbound']]
+        fresh,_=panel.template()
+        if fresh!=config: raise PanelError('Xray template changed; refusing to overwrite.')
+        panel.save(new,testurl)
+        actual,_=panel.template()
+        if actual!=new: raise PanelError(c+': Xray update not confirmed; inspect the panel and backup.')
+        rec['phase']='route-removed'; atomic(path,state); config=new
+        for expected,_ in plan['inbounds']:
+            now={i.get('id'):i for i in panel.inbounds()}.get(expected['id'])
+            if not now or stable_inbounds([now])!=stable_inbounds([expected]):
+                raise PanelError(c+': inbound changed after route removal; inspect panel and backup.')
+            panel.delete(expected['id'])
+            if any(i.get('id')==expected['id'] for i in panel.inbounds()):
+                raise PanelError(c+': inbound deletion not confirmed; inspect panel and backup.')
+        del state['countries'][c]; atomic(path,state)
+        print('  '+color('1;32','[+]')+' '+c+' deleted.')
 
-        # inbound to create (3x-ui auto-tags it as inbound-<port>)
-        jq --arg remark "$new_remark" --argjson port "$rand_port" \
-           --arg proto "$tpl_proto" --arg settings "$tpl_settings" \
-           --arg stream "$tpl_stream" --arg sniff "$tpl_sniff" \
-           '. += [{up:0, down:0, total:0, remark:$remark, enable:true, expiryTime:0, listen:"",
-                   port:$port, protocol:$proto, settings:$settings,
-                   streamSettings:$stream, sniffing:$sniff}]' \
-           "$NODES_OUT" > tmp_nodes.json && mv tmp_nodes.json "$NODES_OUT"
 
-        echo -e "  ⚙️  $emoji $name | In:${MAGENTA}$rand_port${NC} ➔ Out:${MAGENTA}$out_port${NC} Prepared."
-        prepared=$((prepared+1))
-    done
+def panel_lock_owners(path):
+    # /proc/locks identifies actual kernel lock owners; fuser alone also lists
+    # processes that merely have a file open. Never send a signal or remove it.
+    try:
+        st=os.stat(path)
+        with open('/proc/locks', encoding='ascii') as entries:
+            records=list(entries)
+    except OSError:
+        return []
+    result=[]
+    for line in records:
+        fields=line.split()
+        if len(fields)<6 or fields[1]!='FLOCK': continue
+        try:
+            major,minor,inode=fields[5].split(':')
+            if (int(major,16),int(minor,16),int(inode)) != (os.major(st.st_dev),os.minor(st.st_dev),st.st_ino): continue
+            pid=int(fields[4])
+            if pid <= 0: continue
+            try:
+                with open('/proc/'+str(pid)+'/comm',encoding='utf-8',errors='replace') as proc:
+                    name=proc.read(100).strip()
+                name=re.sub(r'[^A-Za-z0-9_.-]', '?', name)
+            except OSError: name='unknown'
+            if (pid,name) not in result: result.append((pid,name))
+        except (ValueError, IndexError): continue
+    return result
 
-    if [ "$prepared" -eq 0 ]; then
-        echo -e "\n${YELLOW}[!] Nothing new to add (all selected nodes already exist in the panel).${NC}"
-        read -p "$(echo -e ${WHITE}"Press [Enter] to return..."${NC})"
-        return
-    fi
+def panel_lock_summary(root):
+    path=os.path.join(root,'xui.lock')
+    with open(path,'a') as lock:
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            owners=panel_lock_owners(path)
+            return False, owners
+        fcntl.flock(lock,fcntl.LOCK_UN)
+        return True, []
 
-    echo -e "\n🚀 ${MAGENTA}[ UPLOADING DIRECTLY TO 3X-UI VIA API ]${NC}"
-    echo -e "${BLUE}────────────────────────────────────────────────────────────${NC}"
+def show_panel_lock(root):
+    header('3X-UI LOCK STATUS')
+    free,owners=panel_lock_summary(root)
+    if free:
+        print('  ' + color('1;32','[+]') + ' Lock is available; operations may proceed.')
+    else:
+        print('  ' + color('1;33','[!]') + ' The lock is held by another process.')
+        if owners:
+            for pid,name in owners: print('  ' + color('1;36','[i]') + ' PID: ' + str(pid) + '  |  process: ' + name)
+        else: print('  [i] Could not identify the PID from /proc/locks.')
+        print('  Check the previous session; do not delete the lock file.')
+        print('  If unsure, share the PID with support.')
 
-    # 1) save Xray template (outbounds + routing)
-    echo -e "${YELLOW}[~] Saving Outbounds & Routing (Xray settings)...${NC}"
-    local xray_json=$(jq -c '.' "$XRAY_FILE")
-    local upd_resp=$(curl -s -k -b "$XUI_COOKIE" -c "$XUI_COOKIE" -X POST "$URL/panel/xray/update" \
-        --max-time 30 -H "Accept: application/json" \
-        --data-urlencode "xraySetting=$xray_json" \
-        --data-urlencode "outboundTestUrl=$xray_test_url" | tr -d '\0')
+@contextmanager
+def panel_mutation_lock(root):
+    # Keep menus usable; serialize only operations that modify panel state.
+    with open(os.path.join(root, 'xui.lock'), 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            owners=panel_lock_owners(os.path.join(root,'xui.lock'))
+            info=', '.join('PID '+str(pid)+' ('+name+')' for pid,name in owners) if owners else 'PID unknown'
+            raise PanelError('3x-ui lock is in use: ' + info + '. No changes were made. Select option 5 for details.') from exc
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
-    if echo "$upd_resp" | jq -e '.success == true' >/dev/null 2>&1; then
-        echo -e " ✅ ${GREEN}Xray configuration saved.${NC}"
-    else
-        echo -e " ❌ ${RED}Failed to save Xray configuration: $(echo "$upd_resp" | jq -r '.msg // empty' 2>/dev/null)${NC}"
-        read -p "$(echo -e ${WHITE}"Press [Enter] to return..."${NC})"
-        return
-    fi
+def connect_panel(root, path, force_new=False):
+    saved=load_credentials(root)
+    current=None if force_new else saved
+    while True:
+        if current is None:
+            header('3X-UI MANAGER - CONNECT')
+            print('  The panel must be on this server with valid HTTPS.')
+            print('  After connecting, the URL and token are saved locally with restricted access.')
+            print('  The token is stored unencrypted. Do not share it.\n')
+            url=clean_input(input('  Panel URL (https://domain:port/base-path; 0 = back): '))
+            if not url or url=='0': return None
+            token=clean_input(read_secret('  Admin API token: '))
+            if not token: raise PanelError('Token cannot be empty.')
+            current={'url':url,'token':token}
+        else:
+            print('  ' + color('1;36','[*]') + ' Using saved panel credentials.')
+        try:
+            panel=Panel(current['url'],current['token'])
+            status=check_connection(panel)
+            # Do not switch the credentials if managed state belongs to a different panel.
+            load_state(path,panel)
+        except (PanelError, OSError, ValueError) as exc:
+            print('\n  ' + color('1;31','[!]') + ' ' + str(exc))
+            separator()
+            choice('1', 'Retry connection', '1;36')
+            choice('2', 'Change URL / token', '1;33')
+            choice('0', 'Back', '1;31')
+            opt=clean_input(input('  Enter choice [0-2]: '))
+            if opt=='1': continue
+            if opt=='2': current=None; continue
+            return None
+        if saved is None or current != saved:
+            save_credentials(root,panel.base,current['token'])
+            print('  ' + color('1;32','[+]') + ' URL and token saved with restricted access.')
+        return panel,status
 
-    # 2) create inbounds
-    echo -e "${YELLOW}[~] Creating inbounds...${NC}"
-    local node_len=$(jq 'length' "$NODES_OUT")
-    local ok_count=0
-    local h
-    for ((h=0; h<node_len; h++)); do
-        local inb_data=$(jq -c ".[$h]" "$NODES_OUT")
-        local inb_remark=$(echo "$inb_data" | jq -r '.remark')
-        local inb_port=$(echo "$inb_data" | jq -r '.port')
-        local add_resp=$(xui_api POST "/panel/api/inbounds/add" "$inb_data")
+def main():
+    root=os.environ['NODE_APP_BASE']; os.makedirs(root,mode=0o700,exist_ok=True)
+    path=os.path.join(root,'xui-managed.json')
+    connected=connect_panel(root,path)
+    if connected is None: return
+    panel,status=connected
+    while True:
+        header('3X-UI MANAGER', status)
+        separator()
+        choice('1', 'Add Countries to 3x-ui')
+        choice('2', 'Delete Managed Countries', '1;33')
+        choice('3', 'View Managed Countries', '1;36')
+        choice('4', 'Recheck Connection and Certificate', '1;35')
+        choice('5', 'View Lock Status and Process ID', '1;33')
+        choice('6', 'Change Panel URL or API Token', '1;36')
+        choice('7', 'Delete Saved Credentials', '1;31')
+        separator()
+        choice('0', 'Return to Main Menu', '1;31')
+        try:
+            action=clean_input(input('\n  Enter choice [0-7]: '))
+            if action=='0': return
+            if action=='1':
+                nodes=fixed_nodes(); codes=get_choices('Add',nodes)
+                if codes:
+                    with panel_mutation_lock(root):
+                        state=load_state(path,panel)
+                        add_countries(panel,root,state,path,codes,nodes)
+            elif action=='2':
+                state=load_state(path,panel); codes=get_choices('Delete',state['countries'])
+                if codes:
+                    with panel_mutation_lock(root):
+                        state=load_state(path,panel)
+                        if any(c not in state['countries'] for c in codes):
+                            raise PanelError('Managed countries changed; review the list and retry.')
+                        del_countries(panel,root,state,path,codes)
+            elif action=='7':
+                print('  [!] Only the URL and token will be deleted; nodes, inbounds and routes are unchanged.')
+                if clean_input(input('  Type YES to confirm: ')).lower()=='yes':
+                    if delete_credentials(root): print('  [+] Saved credentials deleted.')
+                    else: print('  [i] No credentials are saved.')
+                    return
+            elif action=='6':
+                changed=connect_panel(root,path,force_new=True)
+                if changed is not None: panel,status=changed
+            elif action=='5':
+                show_panel_lock(root)
+            elif action=='4':
+                status={'api':False, 'certificate':False}
+                status=check_connection(panel, verbose=False)
+            elif action=='3':
+                state=load_state(path,panel)
+                header('MANAGED COUNTRIES')
+                if not state['countries']: print('  No managed countries have been added yet.')
+                for code, rec in sorted(state['countries'].items()):
+                    print('  ' + color('1;36', code) + '  |  inbound port: ' + str(rec.get('port','?')) + '  |  ' + str(rec.get('phase','?')))
+                separator()
+                choice('0', 'Return to 3x-ui Manager', '1;31')
+                while True:
+                    if clean_input(input('\n  Enter choice [0]: '))=='0': break
+                    print('  ' + color('1;33','[!]') + ' Enter 0 to return.')
+            else:
+                raise PanelError('Invalid choice; enter a number from 0 to 7.')
+        except (PanelError, OSError, ValueError, KeyError) as exc:
+            print('\n  ' + color('1;31', '[!]') + ' ' + str(exc),file=sys.stderr)
 
-        if echo "$add_resp" | jq -e '.success == true' >/dev/null 2>&1; then
-            echo -e " ✅ ${GREEN}$inb_remark -> inbound-${inb_port} created.${NC}"
-            ok_count=$((ok_count+1))
-        else
-            echo -e " ❌ ${RED}$inb_remark failed: $(echo "$add_resp" | jq -r '.msg // empty' 2>/dev/null)${NC}"
-        fi
-    done
-
-    # 3) restart xray to apply
-    echo -e "${YELLOW}[~] Restarting Xray service...${NC}"
-    local rs_resp=$(xui_api POST "/panel/server/restartXrayService")
-    if echo "$rs_resp" | jq -e '.success == true' >/dev/null 2>&1; then
-        echo -e " ✅ ${GREEN}Xray restarted.${NC}"
-    else
-        echo -e " ${YELLOW}⚠️  Restart the Xray service manually from the panel.${NC}"
-    fi
-
-    echo -e "${BLUE}────────────────────────────────────────────────────────────${NC}"
-    echo -e "🎉 ${GREEN}Process finished! $ok_count node(s) injected into 3x-ui.${NC}"
-    echo -e "💡 ${CYAN}Each new inbound is routed to its own Tor SOCKS port via Xray routing.${NC}"
-    echo -e "${BLUE}────────────────────────────────────────────────────────────${NC}\n"
-
-    read -p "$(echo -e ${WHITE}"Press [Enter] to continue..."${NC})"
+if __name__ == '__main__':
+    try:
+        # Python source comes from a heredoc, so menu input must use the tty.
+        sys.stdin = open('/dev/tty', 'r', encoding='utf-8', errors='replace')
+        main()
+    except (PanelError, OSError, ValueError, EOFError, KeyboardInterrupt) as exc:
+        print('\n  [!] 3x-ui Manager: ',str(exc),file=sys.stderr); sys.exit(1)
+NODE_APP_XUI_PY
 }
 
 # ================= MENU LOOP =================
@@ -953,7 +1293,7 @@ while true; do
         5) bulk_add_nodes ;;
         6) view_active_nodes ;;
         7) edit_delete_nodes ;;
-        9) xui_login ;;
+        9) xui_manage ;;
         0) clear; exit 0 ;;
         *) ;;
     esac
