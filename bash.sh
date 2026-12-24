@@ -1001,7 +1001,9 @@ def fixed_nodes():
             with open(conf, encoding='utf-8') as f: cfg=f.read()
         except OSError: continue
         if not re.search(r'^SocksPort\s+0\.0\.0\.0:'+str(port)+r'\s*$',cfg,re.M): continue
-        if not re.search(r'^ExitNodes\s+\{'+code+r'\}\s*$',cfg,re.M): continue
+        # accept both rotation ('ExitNodes {US}') and a pinned relay
+        # ('ExitNodes $FINGERPRINT'); pinning must not hide the country
+        if not re.search(r'^ExitNodes\s+(\{'+code+r'\}|\$[A-Fa-f0-9]{40})\s*$',cfg,re.M): continue
         try:
             with socket.create_connection(('127.0.0.1',port),timeout=1): pass
         except OSError: continue
