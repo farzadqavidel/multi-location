@@ -724,7 +724,11 @@ def broad(rule):
     return not any(rule.get(k) for k in keys)
 
 def build(code, name, flag, socks, port, domain, cert, key):
-    itag, otag = 'node-app-in-'+code, 'node-app-'+code
+    # 3x-ui forces every inbound tag to 'inbound-<port>' when the inbound is saved
+    # (web/controller/inbound.go). A route that references another tag never
+    # matches, so traffic falls through to the default outbound = the server's
+    # own IP instead of the Tor exit. Use the tag the panel will really use.
+    itag, otag = 'inbound-'+str(port), 'node-app-'+code
     inbound={'remark':flag+' '+name,'enable':True,'listen':'','port':port,'protocol':'vless','tag':itag,
              'settings':{'clients':[],'decryption':'none'},
              'streamSettings':{'network':'tcp','security':'tls','tcpSettings':{'header':{'type':'none'}},
@@ -893,12 +897,13 @@ def add_countries(panel, root, state, path, codes, nodes):
         tags={x.get('tag') for x in ins}; outs={x.get('tag') for x in config['outbounds']}
         rules=config['routing']['rules']; new_codes=[]; stale={}
         for c in codes:
-            itag='node-app-in-'+c; otag='node-app-'+c
-            matched_in=[i for i in ins if i.get('tag')==itag]
+            otag='node-app-'+c; rec=state['countries'].get(c)
+            itag=rec.get('inboundTag') if isinstance(rec,dict) and isinstance(rec.get('inboundTag'),str) else ''
+            matched_in=[i for i in ins if itag and i.get('tag')==itag]
             matched_out=[o for o in config['outbounds'] if o.get('tag')==otag]
-            related=[r for r in rules if r.get('outboundTag')==otag or r.get('inboundTag')==itag or
-                     (isinstance(r.get('inboundTag'),list) and itag in r['inboundTag'])]
-            rec=state['countries'].get(c)
+            related=[r for r in rules if r.get('outboundTag')==otag or
+                     (itag and (r.get('inboundTag')==itag or
+                      (isinstance(r.get('inboundTag'),list) and itag in r['inboundTag'])))]
             if c in state['countries']:
                 if not isinstance(rec,dict) or rec.get('phase')!='complete':
                     results[c]=('not added','incomplete saved state; inspect panel and backup'); continue
@@ -958,8 +963,13 @@ def add_countries(panel, root, state, path, codes, nodes):
                 # API failure may occur after the server committed a write. Never
                 # continue to another mutation when the result is uncertain.
                 result=panel.add(ib); ident=result['id']
-                if result.get('tag')!=ib['tag']:
-                    raise PanelError('panel returned unexpected tag for inbound '+str(ident))
+                actual_tag=result.get('tag') or ib['tag']
+                if actual_tag!=ib['tag']:
+                    # The panel re-tagged the inbound; keep the route in sync so the
+                    # traffic really goes through the Tor outbound.
+                    print('  '+color('1;33','[i]')+' panel tagged the inbound "'+str(actual_tag)+'"; route rewritten.')
+                    ib=dict(ib); ib['tag']=actual_tag
+                    rule=dict(rule); rule['inboundTag']=[actual_tag]
                 state['countries'][code]={'id':ident,'inboundTag':ib['tag'],'outboundTag':out['tag'],'port':ib['port'],'phase':'inbound-created'}
                 atomic(path,state)
                 new=copy.deepcopy(config); new['outbounds'].append(out); new['routing']['rules'].append(rule)
@@ -1009,7 +1019,7 @@ def del_countries(panel, root, state, path, codes):
         if not linked:
             # Only the exact recorded inbound tag is eligible without a route.
             itag=rec.get('inboundTag')
-            if itag!='node-app-in-'+c: issue='missing route and unrecognized recorded inbound tag'
+            if not isinstance(itag,str) or not itag: issue='missing route and unrecognized recorded inbound tag'
             else: tags=[itag]
         tags=list(dict.fromkeys(tags)); matched=[]
         for tag in tags:
