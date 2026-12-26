@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="fa" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Multi-Location — Web Panel Preview</title>
+<style>
+/* Inlined from panel/static/assets/modern.css (light + dark token blocks + component styles) */
+:root{
+  --no-bg:#f3f6fb;--no-bg-2:#f8faff;--no-surface:#fff;--no-surface-2:#fff;--no-input:#f8fafc;
+  --no-hairline:#e3e9f2;--no-hairline-2:#cbd5e1;--no-accent:#315ee8;--no-accent-hi:#315ee8;
+  --no-accent-soft:rgba(49,94,232,.15);--no-glow:rgba(49,94,232,.16);--no-text:#17243b;
+  --no-text-2:#68758a;--no-ok:#16866a;--no-err:#d64756;--no-warn:#a9670b;--no-console:#111b2d;
+  --no-radius-card:20px;--no-radius-ctl:11px;--no-radius-pill:999px;
+  --pico-primary:#315ee8;--pico-primary-background:#315ee8;--pico-primary-border:#315ee8;
+  --pico-primary-focus:rgba(49,94,232,.18);--pico-primary-hover:#244fd3;
+  --pico-primary-hover-background:#244fd3;--pico-primary-hover-border:#244fd3;
+  --pico-background-color:#f3f6fb;--pico-color:#17243b;--pico-muted-color:#68758a;
+  --pico-card-background-color:#fff;--pico-form-element-background-color:#f8fafc;
+  --pico-form-element-border-color:#dce4ef;--pico-form-element-color:#17243b;--pico-border-radius:11px;
+  color-scheme:light;
+}
+html{font-size:16px;background:var(--no-bg)}
+body{min-height:100vh;background:radial-gradient(850px 480px at 88% -8%,rgba(83,135,255,.10),transparent 68%),radial-gradient(700px 440px at -10% 35%,rgba(69,201,183,.07),transparent 70%),linear-gradient(180deg,#f8faff 0%,#f1f5fa 100%);background-attachment:fixed;color:var(--no-text);font-family:"Inter Variable",Inter,"Segoe UI",system-ui,sans-serif;letter-spacing:0}
+body::before{display:none}
+button,input,select,textarea{font:inherit}
+button{border-radius:11px;box-shadow:none;transition:transform .16s ease,background .16s ease,border-color .16s ease,box-shadow .16s ease}
+button:hover:not([disabled]){transform:translateY(-1px);box-shadow:0 8px 20px rgba(36,79,211,.16)}
+button.secondary,button.outline,button.outline.secondary{background:#fff;border-color:var(--no-hairline);color:#34445d}
+button.secondary:hover:not([disabled]),button.outline:hover:not([disabled]),button.outline.secondary:hover:not([disabled]){border-color:#b8c9e5;background:#f7faff;color:#234fce}
+button.danger{color:#fff;background:#d64756}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid rgba(49,94,232,.22);outline-offset:2px}
+input[type="text"],input[type="password"],input[type="number"],select,textarea{background:#fbfcfe;border:1px solid #dce4ef;border-radius:11px;color:var(--no-text);box-shadow:inset 0 1px 2px rgba(18,36,67,.025)}
+input::placeholder,textarea::placeholder{color:#9aa6b8}
+input:focus,select:focus,textarea:focus{border-color:#7795f5;box-shadow:0 0 0 3px rgba(49,94,232,.12);outline:none}
+label{color:#34445d}
+small,.card small{color:var(--no-text-2)}
+hr{border-color:var(--no-hairline)}
+code{background:#eef3fb;border-color:#e0e8f4;color:#3156b8}
+main.container{width:min(100%,1580px);max-width:1580px;margin-inline:auto;padding:1.1rem clamp(1rem,3vw,2.8rem) 7rem}
+.xui-section .card-head h3{color:#1b2b45}
+.credential-note{margin:.5rem 0 0;padding:.55rem .8rem;border:1px solid #e4eaf2;border-radius:10px;background:#f7f9fc}
+.credential-note small{color:#68758a}
+.empty-note{margin:.6rem 0 0;color:#9aa6b8;font-size:.85rem}
+.xui-section label textarea,.credential-note+label textarea,main.container .card label textarea{width:100%;min-height:6.5rem;padding:.6rem .8rem;font-family:"JetBrains Mono","SFMono-Regular","SF Mono",Menlo,Consolas,monospace;font-size:.8rem;line-height:1.55;resize:vertical}
+.xui-section table.inbounds td[data-col]{min-width:0}
+.xui-section table.inbounds td button{margin:0}
+html[data-theme="dark"] .credential-note{border-color:#344660;background:#18263b}
+html[data-theme="dark"] .empty-note{color:#a2b0c5}
+html[data-theme="dark"] .xui-section label textarea,html[data-theme="dark"] main.container .card label textarea{background:#111d30;border-color:#344660;color:#edf3fd}
+main.container>nav{display:flex;align-items:center;justify-content:space-between;min-height:68px;margin:0 0 1.5rem;padding:.75rem 0 1rem;border-bottom:1px solid rgba(203,213,225,.7)}
+main.container>nav ul{margin:0;padding:0}
+main.container>nav ul:first-child>li{display:flex;align-items:center;gap:.72rem;color:#718097;font-size:.9rem}
+main.container>nav strong{display:inline-flex;align-items:center;gap:.65rem;padding:0;color:#17243b;font-size:.94rem;font-weight:800;letter-spacing:-.025em;text-transform:none}
+main.container>nav strong::before{content:"P";display:inline-grid;place-items:center;width:35px;height:35px;border-radius:12px;color:#fff;font-size:1rem;font-weight:800;background:linear-gradient(145deg,#4d7cff,#3155d9);box-shadow:0 6px 14px rgba(49,94,232,.22)}
+main.container>nav strong::after{display:none}
+.logout-btn{margin:0;padding:.52rem .9rem;border:1px solid #f0d7da;border-radius:10px;background:#fff7f7;color:#b43b48;font-size:.8rem;font-weight:700}
+.panel-page-name{color:#718097;font-size:.88rem}
+.panel-status{position:relative;display:inline-flex;align-items:center;justify-content:center;width:23px;height:23px;border:1px solid #e1e8f1;border-radius:50%;background:#fff;cursor:help}
+.status-dot{display:block;width:10px;height:10px;border-radius:50%;background:#18a574;box-shadow:0 0 0 3px rgba(24,165,116,.14)}
+.panel-status--running .status-dot{background:#18a574;box-shadow:0 0 0 3px rgba(24,165,116,.14)}
+.theme-toggle{display:inline-grid;place-items:center;width:2.35rem;height:2.35rem;margin:0;padding:0;border:1px solid #e2e8f1;border-radius:11px;background:#fff;color:#58677d;cursor:pointer}
+.theme-icon{width:1.12rem;height:1.12rem;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+html[data-theme="light"] .theme-icon--moon{display:block}
+html[data-theme="dark"] .theme-icon--sun{display:block}
+main.dashboard-shell{width:auto;max-width:none;padding-inline:clamp(1rem,2vw,2.8rem)}
+.layout{display:flex;gap:clamp(1rem,2vw,1.6rem);align-items:flex-start}
+.sidebar{flex:0 0 220px;position:sticky;top:1.25rem;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none}
+.sidebar::before{content:"WORKSPACE";display:block;margin:.25rem .8rem .7rem;color:#96a2b4;font-size:.67rem;font-weight:800;letter-spacing:.13em}
+.sidebar-nav{display:flex;flex-direction:column;gap:.3rem;padding:.65rem;border:1px solid rgba(223,230,240,.92);border-radius:17px;background:rgba(255,255,255,.84);box-shadow:0 12px 32px rgba(23,44,78,.055)}
+.sidebar-nav button{display:flex;align-items:center;gap:.72rem;width:100%;margin:0;padding:.75rem .8rem;border:1px solid transparent;border-radius:11px;background:transparent;color:#6b7890;text-align:left;font-size:.88rem;font-weight:650}
+.sidebar-nav button::before{display:inline-grid;place-items:center;width:22px;color:#8190a7;font-size:1rem}
+.sidebar-nav button:nth-child(1)::before{content:"◫"}
+.sidebar-nav button:nth-child(2)::before{content:"◎"}
+.sidebar-nav button:nth-child(3)::before{content:"⬡"}
+.sidebar-nav button:nth-child(4)::before{content:"⚙"}
+.sidebar-nav button:hover{background:#f5f8fd;color:#2b3b55;box-shadow:none;transform:none}
+.sidebar-nav button.active{border-color:#dbe5ff;background:#edf3ff;color:#3156c9;box-shadow:inset 3px 0 #4169eb}
+.sidebar-nav button.active::before{color:#315ee8}
+.content{flex:1;min-width:0}
+.card{margin:0 0 1.25rem;padding:clamp(1.2rem,2.2vw,1.8rem);overflow-x:auto;border:1px solid rgba(223,230,240,.95);border-radius:20px;background:rgba(255,255,255,.96);box-shadow:0 16px 45px rgba(23,44,78,.055)}
+.card-head{align-items:center;margin-bottom:1.2rem}
+.card-head h3{color:#1b2b45;font-size:1.25rem;font-weight:750;letter-spacing:-.035em}
+.card-head.dashboard-head>div::before{content:"OVERVIEW";display:block;margin-bottom:.35rem;color:#7790bd;font-size:.65rem;font-weight:800;letter-spacing:.13em}
+.card-head.dashboard-head h3{font-size:1.55rem}
+.card-head.dashboard-head small{display:inline-block;margin-top:.2rem}
+.dashboard-head button{padding:.55rem .85rem;border-radius:10px}
+.resource-grid{gap:.8rem;margin-bottom:1rem;display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
+.resource-card,.dashboard-stat{border:1px solid #e8edf5;border-radius:15px;background:linear-gradient(145deg,#fff,#f9fbfe);box-shadow:0 5px 16px rgba(30,54,92,.035)}
+.resource-card{padding:1rem 1.05rem}
+.resource-card>header{margin:-.95rem -1.05rem .75rem;padding:.85rem 1.05rem .2rem;border:0;border-radius:14px 14px 0 0;background:transparent !important}
+.resource-card header small,.dashboard-stat small{color:#7b879b;font-size:.68rem;font-weight:800;letter-spacing:.1em}
+.resource-card header strong{color:#273951;font-size:1.25rem}
+.resource-meter{height:.42rem;background:#e9eef6}
+.resource-meter span{border-radius:inherit;display:block}
+.resource-card p{color:#8490a2;font-size:.78rem;margin:.4rem 0 0}
+.dashboard-grid{gap:.8rem;margin-bottom:1rem;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.dashboard-stat{position:relative;overflow:hidden;padding:1rem 1.1rem}
+.dashboard-stat::after{content:"";position:absolute;right:-20px;top:-24px;width:92px;height:92px;border-radius:50%;background:rgba(49,94,232,.055)}
+.dashboard-stat strong{position:relative;z-index:1;margin-top:.35rem;color:#24364f;font-size:1.95rem;font-weight:750;letter-spacing:-.05em}
+.dashboard-stat p{position:relative;z-index:1;color:#8190a4;margin:0}
+.dashboard-stat.info strong{color:#315ee8}
+.dashboard-stat.ok strong{color:#16866a}
+.dashboard-stat.warn strong{color:#ab7412}
+.card>article{margin:0 0 1rem;padding:1.15rem 1.25rem;border:1px solid #e7edf5;border-radius:15px;background:#fbfcfe;box-shadow:none}
+table#countries,table.inbounds{border-collapse:separate;border-spacing:0}
+table#countries{min-width:1050px}
+table#countries th,table.inbounds th{padding:.72rem .6rem;border-bottom:1px solid #e5ebf3;background:#f7f9fc;color:#7c899c;font-size:.68rem;letter-spacing:.1em;text-align:left}
+table#countries th:first-child,table.inbounds th:first-child{border-radius:10px 0 0}
+table#countries th:last-child,table.inbounds th:last-child{border-radius:0 10px 0 0}
+table#countries td,table.inbounds td{padding:.72rem .6rem;border-bottom:1px solid #edf1f6;color:#33445d;font-size:.84rem}
+table#countries tbody tr:hover,table.inbounds tbody tr:hover{background:#f7faff}
+table#countries td[data-col="name"]{color:#253752;font-weight:650}
+table#countries button{margin:.12rem .1rem;padding:.38rem .55rem;border-radius:8px;font-size:.73rem}
+table#countries td[data-col="actions"]{min-width:250px}
+table#countries code{background:#edf3fb;color:#4b5e7a}
+.healthy-badge,.unhealthy-badge,.inactive-badge{border-radius:999px;padding:.2rem .58rem;font-size:.69rem;font-weight:750}
+.healthy-badge{background:#eaf7f1;border-color:#c8ebdc;color:#167552}
+.unhealthy-badge{background:#fff0f1;border-color:#f3d0d3;color:#b13f49}
+.inactive-badge{background:#f2f5f8;border-color:#e4e9ef;color:#7d899a}
+.row-editor article{background:#f9fbff;border:1px solid #dce6f5;border-left:3px solid #5277e7;box-shadow:0 12px 24px rgba(36,57,91,.07)}
+.card>article>header strong,.row-editor article>header strong{color:#263951}
+.card>article>fieldset,.row-editor fieldset{border-color:#e4eaf2;background:#fbfcfe;border-radius:13px;border:1px solid #e4eaf2}
+.card>article>fieldset{background:transparent}
+.pw-eye{color:#75839a}
+pre.log{background:#111b2d;color:#d9e3f2;border:1px solid #25344c;border-radius:12px;padding:.8rem 1rem;font-family:"JetBrains Mono",monospace;font-size:.78rem;overflow-x:auto;white-space:pre}
+/* preview-only: section labels */
+.preview-label{display:inline-block;margin:2.5rem 0 .8rem;padding:.28rem .7rem;border-radius:999px;background:#315ee8;color:#fff;font-size:.7rem;font-weight:800;letter-spacing:.12em}
+.flag{width:22px;height:16px;border-radius:2px;box-shadow:0 0 0 1px rgba(18,36,67,.12);display:inline-block;vertical-align:middle;margin-right:.4rem}
+</style>
+</head>
+<body>
+<main class="container dashboard-shell">
+
+  <!-- ── Top navigation ── -->
+  <nav>
+    <ul>
+      <li>
+        <strong>Multi-Location</strong>
+        <span class="panel-page-name">Psiphon-3X-UI · Dashboard</span>
+        <span class="panel-status panel-status--running" title="Panel running">
+          <span class="status-dot"></span>
+        </span>
+      </li>
+    </ul>
+    <ul style="display:flex;gap:.6rem;align-items:center">
+      <button class="theme-toggle" title="Toggle theme">
+        <svg class="theme-icon theme-icon--moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        <svg class="theme-icon theme-icon--sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+      </button>
+      <button class="logout-btn">Logout</button>
+    </ul>
+  </nav>
+
+  <div class="layout">
+    <!-- ── Sidebar ── -->
+    <aside class="sidebar">
+      <nav class="sidebar-nav">
+        <button class="active"><span>Dashboard</span></button>
+        <button><span>Countries</span></button>
+        <button><span>3x-UI</span></button>
+        <button><span>Settings</span></button>
+      </nav>
+    </aside>
+
+    <div class="content">
+
+      <!-- ═══════════════════════════════════════════════════════════════
+           SECTION 1 — DASHBOARD
+      ═══════════════════════════════════════════════════════════════ -->
+      <span class="preview-label">SECTION · DASHBOARD</span>
+      <section class="card">
+        <div class="card-head dashboard-head">
+          <div><h3>Overview</h3></div>
+          <button class="outline secondary">Refresh</button>
+        </div>
+        <div class="resource-grid" aria-label="Live server resource usage">
+          <article class="resource-card">
+            <header><small>MEMORY</small><strong>42%</strong></header>
+            <div class="resource-meter"><span style="width:42%;background:#4872ee"></span></div>
+            <p>2.5 / 6.0 GB</p>
+          </article>
+          <article class="resource-card">
+            <header><small>CPU</small><strong>8%</strong></header>
+            <div class="resource-meter"><span style="width:8%;background:#44b9bb"></span></div>
+            <p>0.8 cores</p>
+          </article>
+          <article class="resource-card">
+            <header><small>DISK</small><strong>61%</strong></header>
+            <div class="resource-meter"><span style="width:61%;background:#a9bfff"></span></div>
+            <p>15.2 / 25.0 GB</p>
+          </article>
+          <article class="resource-card">
+            <header><small>NETWORK</small><strong>140 MB/s</strong></header>
+            <div class="resource-meter"><span style="width:30%;background:#44b9bb"></span></div>
+            <p>in / out combined</p>
+          </article>
+        </div>
+        <div class="dashboard-grid">
+          <article class="dashboard-stat info">
+            <small>Countries</small>
+            <strong>5</strong>
+            <p>5 enabled</p>
+          </article>
+          <article class="dashboard-stat ok">
+            <small>Active tunnels</small>
+            <strong>5</strong>
+            <p>5/5 enabled</p>
+          </article>
+          <article class="dashboard-stat ok">
+            <small>Healthy inbounds</small>
+            <strong>5</strong>
+            <p>5/5 linked</p>
+          </article>
+          <article class="dashboard-stat ok">
+            <small>Needs attention</small>
+            <strong>0</strong>
+            <p>All clear</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- ═══════════════════════════════════════════════════════════════
+           SECTION 2 — COUNTRIES
+      ═══════════════════════════════════════════════════════════════ -->
+      <span class="preview-label">SECTION · COUNTRIES</span>
+      <section class="card">
+        <div class="card-head"><h3>Countries</h3> <small>(5)</small></div>
+        <table id="countries">
+          <thead>
+            <tr>
+              <th>Code</th><th>Name</th><th>Enabled</th><th>SOCKS</th><th>Public</th>
+              <th>Unit</th><th>Inbound</th><th>Healthy</th><th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>US</code></td>
+              <td data-col="name"><span class="flag" style="background:linear-gradient(#b22234 33%,#fff 33% 66%,#b22234 66%)"></span>United States</td>
+              <td><input type="checkbox" checked disabled></td>
+              <td>127.0.0.1:10801</td>
+              <td>22501</td>
+              <td><span class="healthy-badge">▲ active</span></td>
+              <td>#31</td>
+              <td><span class="healthy-badge">healthy</span> <span style="color:#8190a4;font-size:.72rem">42 ms</span></td>
+              <td data-col="actions">
+                <button class="outline secondary">Logs</button>
+                <button class="outline">Edit ports</button>
+                <button class="outline">Edit inbound</button>
+                <button class="outline">Ping test</button>
+              </td>
+            </tr>
+            <tr>
+              <td><code>GB</code></td>
+              <td data-col="name"><span class="flag" style="background:linear-gradient(#012169 0,#012169 33%,#c8102e 33% 66%,#fff 66%)"></span>United Kingdom</td>
+              <td><input type="checkbox" checked disabled></td>
+              <td>127.0.0.1:10802</td>
+              <td>22502</td>
+              <td><span class="healthy-badge">▲ active</span></td>
+              <td>#32</td>
+              <td><span class="healthy-badge">healthy</span> <span style="color:#8190a4;font-size:.72rem">51 ms</span></td>
+              <td data-col="actions">
+                <button class="outline secondary">Logs</button>
+                <button class="outline">Edit ports</button>
+                <button class="outline">Edit inbound</button>
+                <button class="outline">Ping test</button>
+              </td>
+            </tr>
+            <tr>
+              <td><code>DE</code></td>
+              <td data-col="name"><span class="flag" style="background:linear-gradient(#000 0 33%,#dd0000 33% 66%,#ffce00 66%)"></span>Germany</td>
+              <td><input type="checkbox" checked disabled></td>
+              <td>127.0.0.1:10803</td>
+              <td>22503</td>
+              <td><span class="healthy-badge">▲ active</span></td>
+              <td>#33</td>
+              <td><span class="healthy-badge">healthy</span> <span style="color:#8190a4;font-size:.72rem">38 ms</span></td>
+              <td data-col="actions">
+                <button class="outline secondary">Logs</button>
+                <button class="outline">Edit ports</button>
+                <button class="outline">Edit inbound</button>
+                <button class="outline">Ping test</button>
+              </td>
+            </tr>
+            <tr>
+              <td><code>NL</code></td>
+              <td data-col="name"><span class="flag" style="background:linear-gradient(#ae1c28 0 25%,#fff 25% 33%,#21468b 33%)"></span>Netherlands</td>
+              <td><input type="checkbox" checked disabled></td>
+              <td>127.0.0.1:10804</td>
+              <td>22504</td>
+              <td><span class="healthy-badge">▲ active</span></td>
+              <td>#34</td>
+              <td><span class="healthy-badge">healthy</span> <span style="color:#8190a4;font-size:.72rem">45 ms</span></td>
+              <td data-col="actions">
+                <button class="outline secondary">Logs</button>
+                <button class="outline">Edit ports</button>
+                <button class="outline">Edit inbound</button>
+                <button class="outline">Ping test</button>
+              </td>
+            </tr>
+            <tr>
+              <td><code>JP</code></td>
+              <td data-col="name"><span class="flag" style="background:linear-gradient(#fff 0 50%,#bc002d 50%)"></span>Japan</td>
+              <td><input type="checkbox" disabled></td>
+              <td>127.0.0.1:10805</td>
+              <td>22505</td>
+              <td><span class="inactive-badge">▼ inactive</span></td>
+              <td>#35</td>
+              <td><span class="unhealthy-badge">unhealthy</span></td>
+              <td data-col="actions">
+                <button class="outline secondary" disabled>Logs</button>
+                <button class="outline" disabled>Edit ports</button>
+                <button class="outline" disabled>Edit inbound</button>
+                <button class="outline" disabled>Ping test</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- ═══════════════════════════════════════════════════════════════
+           SECTION 3 — 3X-UI
+      ═══════════════════════════════════════════════════════════════ -->
+      <span class="preview-label">SECTION · 3X-UI</span>
+      <section class="card xui-section">
+        <div class="card-head"><h3>3x-UI Panel</h3> <small>3x-ui manager</small></div>
+
+        <!-- Connection + certificate status -->
+        <article>
+          <header style="display:flex;align-items:center;gap:.6rem">
+            <strong>Connection</strong>
+            <span class="healthy-badge">connected</span>
+          </header>
+          <p><small>Connected to 3x-ui panel. All API calls are authenticated.</small></p>
+          <p><small>Panel: <code>https://127.0.0.1:2053</code> - user: <code>admin</code></small></p>
+          <p><small>Inbounds visible: <code>12</code></small></p>
+          <p><small>Certificate: <span class="healthy-badge">verified</span> - TLS certificate matches the panel host</small></p>
+          <footer style="display:flex;gap:.6rem;justify-content:flex-end">
+            <button class="outline secondary">Recheck connection</button>
+          </footer>
+        </article>
+
+        <!-- Credentials -->
+        <article>
+          <header><strong>3x-ui credentials</strong></header>
+          <fieldset>
+            <label>Panel URL
+              <input type="text" value="https://127.0.0.1:2053" readonly style="width:100%">
+            </label>
+            <label>Username
+              <input type="text" value="admin" readonly style="width:100%">
+            </label>
+            <label>Password <span style="display:inline-flex;width:100%">
+              <input type="password" value="••••••••••••" readonly style="width:100%">
+              <button type="button" class="pw-eye">👁</button>
+            </span></label>
+          </fieldset>
+          <p class="credential-note">
+            <small>Currently stored: <code>https://127.0.0.1:2053</code> - <code>admin</code> - password <code>••••••••••••</code></small>
+          </p>
+          <footer style="display:flex;gap:.6rem;justify-content:flex-end;flex-wrap:wrap">
+            <button class="danger">Delete credentials</button>
+            <button>Save credentials</button>
+          </footer>
+        </article>
+
+        <!-- Inbounds: list + add arbitrary + delete -->
+        <article>
+          <header style="display:flex;align-items:center;gap:.6rem">
+            <strong>Inbounds</strong>
+            <small>(4)</small>
+          </header>
+          <p><small>All 3x-ui inbounds. Add any inbound JSON you want — the panel POSTs it to 3x-ui verbatim. Deleting a panel-managed clone also cleans up its routing rule.</small></p>
+
+          <table class="inbounds">
+            <thead>
+              <tr><th>ID</th><th>Remark</th><th>Protocol</th><th>Port</th><th>Tag</th><th>Enabled</th><th>Actions</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>31</td><td>🇺🇸 United States :22501</td><td><code>vless</code></td><td>22501</td><td>in-us</td>
+                <td><span class="healthy-badge">on</span></td>
+                <td><button class="danger">Delete</button></td>
+              </tr>
+              <tr>
+                <td>32</td><td>🇬🇧 United Kingdom :22502</td><td><code>vless</code></td><td>22502</td><td>in-gb</td>
+                <td><span class="healthy-badge">on</span></td>
+                <td><button class="danger">Delete</button></td>
+              </tr>
+              <tr>
+                <td>33</td><td>🇩🇪 Germany :22503</td><td><code>vless</code></td><td>22503</td><td>in-de</td>
+                <td><span class="healthy-badge">on</span></td>
+                <td><button class="danger">Delete</button></td>
+              </tr>
+              <tr>
+                <td>34</td><td>🇳🇱 Netherlands :22504</td><td><code>vless</code></td><td>22504</td><td>in-nl</td>
+                <td><span class="inactive-badge">off</span></td>
+                <td><button class="danger">Delete</button></td>
+              </tr>
+            </tbody>
+          </table>
+
+          <hr style="margin:1.2rem 0">
+
+          <label>Add inbound (JSON)
+            <textarea rows="6" spellcheck="false">{
+  "remark": "my-node",
+  "enable": true,
+  "listen": "",
+  "port": 12345,
+  "protocol": "vless",
+  "tag": "my-in",
+  "settings": {},
+  "streamSettings": {}
+}</textarea>
+          </label>
+          <p><small>Paste a complete inbound JSON object. It is sent to 3x-ui exactly as-is.</small></p>
+          <footer style="display:flex;gap:.6rem;justify-content:flex-end">
+            <button>Add to 3x-ui</button>
+          </footer>
+        </article>
+
+        <!-- Xray template -->
+        <article>
+          <header><strong>Xray template</strong></header>
+          <p><small>View or update the 3x-ui Xray configuration template. Updates are validated by 3x-ui and hot-reload the running core.</small></p>
+          <fieldset>
+            <label>Template JSON
+              <textarea rows="8" spellcheck="false">{
+  "log": { "loglevel": "warning" },
+  "inbounds": [],
+  "outbounds": [
+    { "tag": "direct", "protocol": "freedom" },
+    { "tag": "block", "protocol": "blackhole" }
+  ],
+  "routing": { "rules": [] }
+}</textarea>
+            </label>
+          </fieldset>
+          <footer style="display:flex;gap:.6rem;justify-content:flex-end;flex-wrap:wrap">
+            <button class="outline secondary">Reload template</button>
+            <button>Update template</button>
+          </footer>
+        </article>
+      </section>
+
+      <!-- ═══════════════════════════════════════════════════════════════
+           SECTION 4 — SETTINGS
+      ═══════════════════════════════════════════════════════════════ -->
+      <span class="preview-label">SECTION · SETTINGS</span>
+      <section class="card">
+        <div class="card-head"><h3>Settings</h3></div>
+
+        <article>
+          <header><strong>Re-apply everything</strong></header>
+          <p>Rebuild tunnel configs and repair unhealthy clones.</p>
+          <button>Re-apply whole panel</button>
+        </article>
+
+        <article>
+          <header><strong>Backup / Restore</strong></header>
+          <p>Save or restore panel data.</p>
+          <button class="outline secondary">Download backup</button>
+          <hr>
+          <label>Restore from tar archive
+            <input type="file" accept=".tar,application/x-tar" style="width:100%">
+          </label>
+        </article>
+
+        <article>
+          <header><strong>Change admin username</strong></header>
+          <fieldset style="display:grid;gap:.8rem">
+            <label>Current admin username
+              <input type="text" value="admin" readonly style="width:100%">
+            </label>
+            <label>New username (3–64 chars; letters, digits, <code>. _ -</code>)
+              <input type="text" placeholder="new-username" style="width:100%">
+            </label>
+            <label>Current password <span style="display:inline-flex;width:100%">
+              <input type="password" value="••••••••" style="width:100%">
+              <button type="button" class="pw-eye">👁</button>
+            </span></label>
+          </fieldset>
+          <p><small>Use the new name next time you sign in.</small></p>
+          <footer><button>Change username</button></footer>
+        </article>
+
+        <article>
+          <header><strong>Rotate admin password</strong></header>
+          <fieldset style="display:grid;gap:.8rem">
+            <label>Current password <span style="display:inline-flex;width:100%">
+              <input type="password" value="••••••••" style="width:100%">
+              <button type="button" class="pw-eye">👁</button>
+            </span></label>
+            <label>New password (≥ 8 chars) <span style="display:inline-flex;width:100%">
+              <input type="password" placeholder="••••••••" style="width:100%">
+              <button type="button" class="pw-eye">👁</button>
+            </span></label>
+            <label>Confirm new password <span style="display:inline-flex;width:100%">
+              <input type="password" placeholder="••••••••" style="width:100%">
+              <button type="button" class="pw-eye">👁</button>
+            </span></label>
+          </fieldset>
+          <footer><button>Rotate password</button></footer>
+        </article>
+
+        <article>
+          <header><strong>Change panel port</strong></header>
+          <fieldset>
+            <label>New panel listen port
+              <input type="number" placeholder="11138" style="width:200px">
+            </label>
+          </fieldset>
+          <footer><button>Change port</button></footer>
+        </article>
+
+        <article>
+          <header style="display:flex;align-items:center;gap:.6rem">
+            <strong>HTTPS (TLS)</strong>
+            <span class="inactive-badge">no active panel TLS</span>
+          </header>
+          <p>Use matching certificate and key files.</p>
+          <fieldset style="display:grid;gap:.8rem">
+            <label>Public Key Path
+              <input type="text" placeholder="/root/cert/ip/fullchain.pem" style="width:100%">
+            </label>
+            <label>Private Key Path
+              <input type="text" placeholder="/root/cert/ip/privkey.pem" style="width:100%">
+            </label>
+          </fieldset>
+          <p><small>No TLS configured for the panel yet.</small></p>
+          <footer style="display:flex;gap:.6rem;justify-content:flex-end">
+            <button>Enable HTTPS</button>
+          </footer>
+        </article>
+      </section>
+
+    </div><!-- /.content -->
+  </div><!-- /.layout -->
+
+  <!-- ── Floating version + resource controls ── -->
+  <div class="panel-version-controls" style="position:fixed;left:max(1rem,env(safe-area-inset-left));bottom:max(1rem,env(safe-area-inset-bottom));flex-direction:column;align-items:flex-start;gap:.5rem;padding:.45rem;border:1px solid rgba(223,230,240,.92);border-radius:16px;background:rgba(255,255,255,.9);box-shadow:0 12px 30px rgba(23,44,78,.1);backdrop-filter:blur(14px)">
+    <div style="display:flex;gap:1rem;align-items:center;font-size:.72rem;color:#718097">
+      <span>RAM</span><span style="color:#315ee8;font-weight:700">42%</span>
+      <span>CPU</span><span style="color:#44b9bb;font-weight:700">8%</span>
+    </div>
+    <a class="version-badge" href="#" style="display:inline-flex;align-items:center;gap:.4rem;padding:.25rem .55rem;border:1px solid #e2e8f0;border-radius:999px;background:rgba(255,255,255,.85);box-shadow:0 6px 18px rgba(23,44,78,.07);color:#718097;font-size:.7rem;text-decoration:none">
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" fill="#718097"/></svg>
+      v1.4.2 · main
+    </a>
+    <button class="panel-update-btn" style="min-height:2.3rem;border:1px solid #dce5f5;border-radius:10px;background:#f5f8ff;color:#3156c9">Check for updates</button>
+  </div>
+
+</main>
+</body>
+</html>
