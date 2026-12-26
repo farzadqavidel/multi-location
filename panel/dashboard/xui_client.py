@@ -328,6 +328,22 @@ class XuiClient:
             )
         return obj
 
+    async def get_web_cert_files(self) -> dict:
+        """Return the 3x-ui web TLS certificate/key file paths.
+
+        Powers the dashboard's 3x-UI connection check (mirrors the legacy
+        ``xui_manage`` option-9 "Recheck Connection and Certificate" step).
+        The endpoint is ``POST /panel/api/server/getWebCertFiles`` and returns
+        ``{"webCertFile": "...", "webKeyFile": "..."}``.
+        """
+        r = await self._client.post(
+            self.base_url + "panel/api/server/getWebCertFiles",
+            headers=self._headers(),
+        )
+        data = await self._require_ok(r, what="get_web_cert_files")
+        obj = data.get("obj")
+        return obj if isinstance(obj, dict) else {}
+
     async def update_xray_setting(self, xray_setting: str) -> dict:
         """Update the Xray configuration template and live-reload Xray.
 

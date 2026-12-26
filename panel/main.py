@@ -41,6 +41,7 @@ from .auth import (
 )
 from .config import get_settings, load_countries
 from .dashboard.router import router as dashboard_router
+from .dashboard.xui_manager import router as xui_manager_router
 from .db import get_db, init_db
 from .models import Settings
 from .update_router import UpdateMaintenanceMiddleware
@@ -309,6 +310,11 @@ app.include_router(wizard_router, prefix="/api/wizard", tags=["wizard"])
 # enforces that gate per-request via _require_wizard_completed.
 # ---------------------------------------------------------------------------
 app.include_router(dashboard_router, prefix="/api/dashboard", tags=["dashboard"])
+
+# 3x-UI manager (legacy bash.sh option-9 "Panel 3x-ui Integration" ported to
+# the web panel): connection/cert status, credentials, arbitrary inbound
+# add/delete, xray template view/update — mounted under /api/dashboard/xui.
+app.include_router(xui_manager_router, prefix="/api/dashboard/xui", tags=["xui"])
 
 # Updates are available during first-run setup as well as on the dashboard.
 app.include_router(update_router, prefix="/api/updates", tags=["updates"])

@@ -71,6 +71,25 @@ code { background: #eef3fb; border-color: #e0e8f4; color: #3156b8; }
 
 /* Shared authenticated app chrome. */
 main.container { width: min(100%, 1580px); max-width: 1580px; margin-inline: auto; padding: 1.1rem clamp(1rem, 3vw, 2.8rem) 7rem; }
+
+/* 3x-UI manager section. */
+.xui-section .card-head h3 { color: #1b2b45; }
+.credential-note { margin: .5rem 0 0; padding: .55rem .8rem; border: 1px solid #e4eaf2; border-radius: 10px; background: #f7f9fc; }
+.credential-note small { color: #68758a; }
+.empty-note { margin: .6rem 0 0; color: #9aa6b8; font-size: .85rem; }
+.xui-section label textarea, .credential-note + label textarea,
+main.container .card label textarea {
+  width: 100%; min-height: 6.5rem; padding: .6rem .8rem;
+  font-family: "JetBrains Mono", "SFMono-Regular", "SF Mono", Menlo, Consolas, monospace;
+  font-size: .8rem; line-height: 1.55; resize: vertical;
+}
+.xui-section table.inbounds td[data-col] { min-width: 0; }
+.xui-section table.inbounds td button { margin: 0; }
+html[data-theme="dark"] .credential-note { border-color: #344660; background: #18263b; }
+html[data-theme="dark"] .empty-note { color: #a2b0c5; }
+html[data-theme="dark"] .xui-section label textarea, html[data-theme="dark"] main.container .card label textarea {
+  background: #111d30; border-color: #344660; color: #edf3fd;
+}
 main.container > nav {
   display: flex; align-items: center; justify-content: space-between;
   min-height: 68px; margin: 0 0 1.5rem; padding: .75rem 0 1rem;
@@ -107,7 +126,8 @@ main.dashboard-shell { width: auto; max-width: none; padding-inline: clamp(1rem,
 .sidebar-nav button::before { display: inline-grid; place-items: center; width: 22px; color: #8190a7; font-size: 1rem; }
 .sidebar-nav button:nth-child(1)::before { content: "◫"; }
 .sidebar-nav button:nth-child(2)::before { content: "◎"; }
-.sidebar-nav button:nth-child(3)::before { content: "⚙"; }
+.sidebar-nav button:nth-child(3)::before { content: "⬡"; }
+.sidebar-nav button:nth-child(4)::before { content: "⚙"; }
 .sidebar-nav button:hover:not([disabled]) { background: #f5f8fd; color: #2b3b55; box-shadow: none; transform: none; }
 .sidebar-nav button.active { border-color: #dbe5ff; background: #edf3ff; color: #3156c9; box-shadow: inset 3px 0 #4169eb; }
 .sidebar-nav button.active::before { color: #315ee8; }

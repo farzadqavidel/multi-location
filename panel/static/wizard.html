@@ -9,38 +9,11 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5/index.css">
   <link rel="stylesheet" href="/static/updates.css?v=5">
   <style>
-    /* ── Night-Ops theme — design tokens ───────────────────────── */
-    :root {
-      --no-bg: #0B0E14;
-      --no-bg-2: #10141C;
-      --no-surface: #151A22;
-      --no-surface-2: #1A1F29;
-      --no-input: #20242B;
-      --no-hairline: rgba(255,255,255,.08);
-      --no-hairline-2: rgba(255,255,255,.16);
-      --no-accent: #2563EB;
-      --no-accent-hi: #3B82F6;
-      --no-accent-soft: rgba(37,99,235,.22);
-      --no-glow: rgba(37,99,235,.35);
-      --no-text: #F2F5F9;
-      --no-text-2: #9AA3B2;
-      --no-ok: #22C55E;
-      --no-err: #EF4444;
-      --no-warn: #F59E0B;
-      --no-console: #0A0D12;
-      --no-radius-card: 16px;
-      --no-radius-ctl: 8px;
-      --no-radius-pill: 999px;
-      /* Rebrand Pico's default cyan accent to the Night-Ops blue so native
-         checkbox/radio fills, focus rings and links match the theme. */
-      --pico-primary: var(--no-accent-hi);
-      --pico-primary-background: var(--no-accent);
-      --pico-primary-border: var(--no-accent);
-      --pico-primary-focus: var(--no-accent-soft);
-      --pico-primary-hover: var(--no-accent-hi);
-      --pico-primary-hover-background: var(--no-accent-hi);
-      --pico-primary-hover-border: var(--no-accent-hi);
-    }
+    /* Design tokens live in /static/modern.css (single source of truth for
+       light + dark). This inline block only adds wizard-specific layout and
+       component styles — duplicating :root here would be silently overridden
+       by modern.css's later :root rules (same cascade weight, later
+       stylesheet wins), which is the styling bug this removes. */
 
     /* Slightly reduce the overall scale — Pico is rem-based, so lowering the
        root font-size scales every component proportionally. */

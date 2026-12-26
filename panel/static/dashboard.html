@@ -9,38 +9,11 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5/index.css">
   <link rel="stylesheet" href="/static/updates.css?v=5">
   <style>
-    /* ── Night-Ops theme — design tokens ───────────────────────── */
-    :root {
-      --no-bg: #0B0E14;
-      --no-bg-2: #10141C;
-      --no-surface: #151A22;
-      --no-surface-2: #1A1F29;
-      --no-input: #20242B;
-      --no-hairline: rgba(255,255,255,.08);
-      --no-hairline-2: rgba(255,255,255,.16);
-      --no-accent: #2563EB;
-      --no-accent-hi: #3B82F6;
-      --no-accent-soft: rgba(37,99,235,.22);
-      --no-glow: rgba(37,99,235,.35);
-      --no-text: #F2F5F9;
-      --no-text-2: #9AA3B2;
-      --no-ok: #22C55E;
-      --no-err: #EF4444;
-      --no-warn: #F59E0B;
-      --no-console: #0A0D12;
-      --no-radius-card: 16px;
-      --no-radius-ctl: 8px;
-      --no-radius-pill: 999px;
-      /* Rebrand Pico's default cyan accent to the Night-Ops blue so native
-         checkbox/radio fills, focus rings and links match the theme. */
-      --pico-primary: var(--no-accent-hi);
-      --pico-primary-background: var(--no-accent);
-      --pico-primary-border: var(--no-accent);
-      --pico-primary-focus: var(--no-accent-soft);
-      --pico-primary-hover: var(--no-accent-hi);
-      --pico-primary-hover-background: var(--no-accent-hi);
-      --pico-primary-hover-border: var(--no-accent-hi);
-    }
+    /* Design tokens live in /static/modern.css (single source of truth for
+       light + dark). This inline block only adds dashboard-specific layout
+       and component styles — duplicating :root here would be silently
+       overridden by modern.css's later :root rules (same cascade weight,
+       later stylesheet wins), which is the styling bug this removes. */
 
     /* Slightly reduce the overall scale — Pico is rem-based, so lowering the
        root font-size scales every component proportionally. */
@@ -420,6 +393,8 @@
                   @click="section = 'dashboard'">Dashboard</button>
           <button :class="{ active: section === 'countries' }"
                   @click="section = 'countries'">Countries</button>
+          <button :class="{ active: section === 'xui' }"
+                  @click="section = 'xui'">3x-UI</button>
           <button :class="{ active: section === 'settings' }"
                   @click="section = 'settings'">Settings</button>
         </nav>
@@ -667,6 +642,133 @@
       </table>
     </section>
 
+    <!-- ---------------------------------------------------------------------
+         3x-UI manager - the legacy bash.sh option-9 "Panel 3x-ui
+         Integration" ported to the web panel. Connection + certificate
+         check, credentials management, arbitrary inbound add/delete, and
+         xray template view/update.
+    -------------------------------------------------------------------- -->
+    <section class="card xui-section" x-show="section === 'xui'" x-cloak>
+      <div class="card-head"><h3>3x-UI Panel</h3> <small>3x-ui manager</small></div>
+
+      <!-- Connection + certificate status -->
+      <article>
+        <header><strong>Connection</strong>
+          <span x-show="xui.status.connected" class="healthy-badge">connected</span>
+          <span x-show="!xui.status.connected" class="unhealthy-badge">not connected</span>
+        </header>
+        <p><small x-text="xui.status.detail"></small></p>
+        <p x-show="xui.status.base_url">
+          <small>Panel: <code x-text="xui.status.base_url"></code> - user: <code x-text="xui.status.username"></code></small>
+        </p>
+        <p x-show="xui.status.inbound_count != null">
+          <small>Inbounds visible: <code x-text="xui.status.inbound_count"></code></small>
+        </p>
+        <p x-show="xui.status.certificate && xui.status.certificate.checked">
+          <small>
+            Certificate:
+            <span x-show="xui.status.certificate.verified" class="healthy-badge">verified</span>
+            <span x-show="!xui.status.certificate.verified" class="unhealthy-badge">not verified</span>
+            - <span x-text="xui.status.certificate.detail"></span>
+          </small>
+        </p>
+        <footer style="display:flex; gap:.6rem; justify-content:flex-end;">
+          <button class="outline secondary" @click="checkXuiStatus()" :disabled="busy.xui">
+            <span x-text="busy.xui ? 'Checking...' : 'Recheck connection'"></span>
+          </button>
+        </footer>
+      </article>
+
+      <!-- Credentials -->
+      <article>
+        <header><strong>3x-ui credentials</strong></header>
+        <p><small>Stored 3x-ui API credentials (encrypted at rest). Changing them verifies the login before saving.</small></p>
+        <fieldset :disabled="busy.xui">
+          <label>Panel URL
+            <input type="text" x-model="xui.creds.base_url" placeholder="http://127.0.0.1:2053/" autocomplete="off">
+          </label>
+          <label>Username
+            <input type="text" x-model="xui.creds.username" autocomplete="off" placeholder="admin">
+          </label>
+          <label>Password
+            <span class="pw-wrap">
+              <input :type="xui.creds.reveal ? 'text' : 'password'"
+                     x-model="xui.creds.password" autocomplete="new-password">
+              <button type="button" class="pw-eye" @click="xui.creds.reveal = !xui.creds.reveal"
+                      :aria-pressed="xui.creds.reveal"
+                      :title="xui.creds.reveal ? 'Hide password' : 'Show password'"
+                      aria-label="Toggle password visibility"
+                      x-text="xui.creds.reveal ? '\u{1F44B}' : '\u{1F440}'"></button>
+            </span>
+          </label>
+          <p x-show="xui.creds.stored" class="credential-note">
+            <small>Currently stored: <code x-text="xui.creds.base_url"></code> - <code x-text="xui.creds.username"></code> - password <code x-text="xui.creds.password_masked"></code></small>
+          </p>
+        </fieldset>
+        <footer style="display:flex; gap:.6rem; justify-content:flex-end; flex-wrap:wrap;">
+          <button class="danger" x-show="xui.creds.configured" @click="deleteXuiCredentials()" :disabled="busy.xui">Delete credentials</button>
+          <button @click="saveXuiCredentials()" :disabled="busy.xui || !xui.creds.base_url || !xui.creds.username || !xui.creds.password">Save credentials</button>
+        </footer>
+      </article>
+
+      <!-- Inbounds: list + add arbitrary + delete -->
+      <article>
+        <header><strong>Inbounds</strong>
+          <small x-text="`(${xui.inbounds.length})`"></small>
+        </header>
+        <p><small>All 3x-ui inbounds. Add any inbound JSON you want - the panel POSTs it to 3x-ui verbatim. Deleting a panel-managed clone also cleans up its routing rule.</small></p>
+
+        <table class="inbounds" x-show="xui.inbounds.length">
+          <thead>
+            <tr><th>ID</th><th>Remark</th><th>Protocol</th><th>Port</th><th>Tag</th><th>Enabled</th><th>Actions</th></tr>
+          </thead>
+          <tbody>
+            <template x-for="ib in xui.inbounds" :key="ib.id">
+              <tr>
+                <td x-text="ib.id"></td>
+                <td x-text="ib.remark || '-'"></td>
+                <td><code x-text="ib.protocol"></code></td>
+                <td x-text="ib.port"></td>
+                <td x-text="ib.tag || '-'"></td>
+                <td><span :class="ib.enabled ? 'healthy-badge' : 'inactive-badge'" x-text="ib.enabled ? 'on' : 'off'"></span></td>
+                <td>
+                  <button class="danger" @click="deleteXuiInbound(ib)" :disabled="busy.xui">Delete</button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+        <p x-show="!xui.inbounds.length" class="empty-note"><em>No inbounds found.</em></p>
+
+        <hr>
+        <label>Add inbound (JSON)
+          <textarea x-model="xui.newInbound" rows="10" spellcheck="false"
+                    placeholder='{"remark":"my-node","enable":true,"listen":"","port":12345,"protocol":"vless","tag":"my-in","settings":{},"streamSettings":{}}'></textarea>
+        </label>
+        <p><small>Paste a complete inbound JSON object. It is sent to 3x-ui exactly as-is.</small></p>
+        <footer style="display:flex; gap:.6rem; justify-content:flex-end;">
+          <button @click="addXuiInbound()" :disabled="busy.xui">Add to 3x-ui</button>
+        </footer>
+        <pre x-show="xui.addResult" class="log"><code x-text="JSON.stringify(xui.addResult, null, 2)"></code></pre>
+      </article>
+
+      <!-- Xray template -->
+      <article>
+        <header><strong>Xray template</strong></header>
+        <p><small>View or update the 3x-ui Xray configuration template. Updates are validated by 3x-ui and hot-reload the running core.</small></p>
+        <fieldset :disabled="busy.xui">
+          <label>Template JSON
+            <textarea x-model="xui.xraySetting" rows="12" spellcheck="false"></textarea>
+          </label>
+        </fieldset>
+        <footer style="display:flex; gap:.6rem; justify-content:flex-end; flex-wrap:wrap;">
+          <button class="outline secondary" @click="loadXuiXray()" :disabled="busy.xui">Reload template</button>
+          <button @click="saveXuiXray()" :disabled="busy.xui">Update template</button>
+        </footer>
+        <pre x-show="xui.xrayResult" class="log"><code x-text="JSON.stringify(xui.xrayResult, null, 2)"></code></pre>
+      </article>
+    </section>
+
     <!-- -------------------------------------------------------------------
          Settings — re-apply, backup/restore, rotate password, panel port
     -------------------------------------------------------------------- -->
@@ -909,6 +1011,19 @@
         // two-click operation when the certs are where the card expects them.
         tls:    { cert: "", key: "", enabled: false, active: false, status: "" },
         tlsTimer: null,
+        // 3x-UI manager (legacy bash.sh option-9 ported to the web panel):
+        // connection + certificate status, credentials, inbounds, xray template.
+        xui: {
+          status: { configured: false, connected: false, base_url: "", username: "",
+                   inbound_count: null, detail: "", certificate: null },
+          creds: { base_url: "", username: "", password: "", reveal: false,
+                   configured: false, stored: false, password_masked: "" },
+          inbounds: [],
+          newInbound: "",
+          addResult: null,
+          xraySetting: "",
+          xrayResult: null,
+        },
 
         async init() {
           // Keep the shared controller optional for standalone inline-script tests.
@@ -920,6 +1035,7 @@
           await this.refreshAll();
           await this.refreshSystemMetrics();
           this.loadHttpsStatus();
+          this.loadXuiCredentials();
           this.metricsTimer = setInterval(() => this.refreshSystemMetrics(), 5000);
           this.tlsTimer = setInterval(() => {
             if (this.section === "settings" && !this.busy.tls) return this.loadHttpsStatus(true);
@@ -1646,10 +1762,238 @@
             } else {
               this.notify(`disable HTTPS failed: ${body.detail || r.status}`, "err");
             }
+            } catch (e) {
+              this.notify(`network error: ${e.message}`, "err");
+            } finally {
+              this.busy.tls = false;
+            }
+        },
+
+        // ---- 3x-UI manager (legacy bash.sh option-9, ported to the panel) ----
+        async checkXuiStatus() {
+          this.busy.xui = true;
+          try {
+            const r = await fetch("/api/dashboard/xui/status", {cache: "no-store"});
+            if (r.status === 401) { window.location.href = "/login"; return; }
+            if (r.status === 409) { window.location.href = "/wizard"; return; }
+            if (!r.ok) throw new Error(`GET /api/dashboard/xui/status -> ${r.status}`);
+            this.xui.status = await r.json();
+            if (this.xui.status.configured && !this.xui.creds.stored) {
+              await this.loadXuiCredentials();
+            }
+          } catch (e) {
+            this.notify(`3x-ui status failed: ${e.message}`, "err");
+          } finally {
+            this.busy.xui = false;
+          }
+        },
+
+        async loadXuiCredentials() {
+          try {
+            const r = await fetch("/api/dashboard/xui/credentials", {cache: "no-store"});
+            if (!r.ok) return;
+            const b = await r.json();
+            this.xui.creds = {
+              base_url: b.base_url || "",
+              username: b.username || "",
+              password: "",
+              reveal: false,
+              configured: !!b.configured,
+              stored: !!b.configured,
+              password_masked: b.password_masked || "",
+            };
+            if (b.configured) this.checkXuiStatus();
+          } catch (_) { /* card stays blank — non-fatal */ }
+        },
+
+        async saveXuiCredentials() {
+          if (this.busy.xui) return;
+          if (!this.xui.creds.base_url || !this.xui.creds.username || !this.xui.creds.password) {
+            this.notify("Enter the panel URL, username and password.", "err");
+            return;
+          }
+          this.busy.xui = true;
+          try {
+            const r = await this._mutatingFetch("/api/dashboard/xui/credentials", {
+              method: "POST",
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
+              body: JSON.stringify({
+                base_url: this.xui.creds.base_url,
+                username: this.xui.creds.username,
+                password: this.xui.creds.password,
+              }),
+            });
+            const body = await this._readBody(r);
+            if (r.ok) {
+              this.notify(body.note || "3x-ui credentials saved");
+              this.xui.creds.password = "";
+              this.xui.creds.reveal = false;
+              await this.loadXuiCredentials();
+              await this.checkXuiStatus();
+              await this.loadXuiInbounds();
+            } else {
+              this.notify(`save credentials failed: ${body.detail || r.status}`, "err");
+            }
           } catch (e) {
             this.notify(`network error: ${e.message}`, "err");
           } finally {
-            this.busy.tls = false;
+            this.busy.xui = false;
+          }
+        },
+
+        async deleteXuiCredentials() {
+          if (this.busy.xui) return;
+          this.busy.xui = true;
+          try {
+            const r = await this._mutatingFetch("/api/dashboard/xui/credentials", {
+              method: "DELETE",
+              headers: await this._csrfHeaders(),
+            });
+            const body = await this._readBody(r);
+            if (r.ok) {
+              this.notify(body.note || "3x-ui credentials deleted");
+              this.xui.creds = { base_url: "", username: "", password: "", reveal: false,
+                                configured: false, stored: false, password_masked: "" };
+              this.xui.status = { configured: false, connected: false, base_url: "",
+                                  username: "", inbound_count: null, detail: "", certificate: null };
+              this.xui.inbounds = [];
+            } else {
+              this.notify(`delete credentials failed: ${body.detail || r.status}`, "err");
+            }
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.busy.xui = false;
+          }
+        },
+
+        async loadXuiInbounds() {
+          try {
+            const r = await fetch("/api/dashboard/xui/inbounds", {cache: "no-store"});
+            if (!r.ok) {
+              if (r.status === 409) this.notify("set 3x-ui credentials first", "err");
+              return;
+            }
+            const b = await r.json();
+            this.xui.inbounds = b.inbounds || [];
+          } catch (e) {
+            this.notify(`inbounds failed: ${e.message}`, "err");
+          }
+        },
+
+        async addXuiInbound() {
+          if (this.busy.xui) return;
+          let payload;
+          try {
+            payload = JSON.parse(this.xui.newInbound);
+          } catch (_) {
+            this.notify("inbound JSON is not valid — fix the syntax", "err");
+            return;
+          }
+          if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+            this.notify("inbound must be a JSON object", "err");
+            return;
+          }
+          this.busy.xui = true;
+          try {
+            const r = await this._mutatingFetch("/api/dashboard/xui/inbounds", {
+              method: "POST",
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
+              body: JSON.stringify({inbound: payload}),
+            });
+            const body = await this._readBody(r);
+            if (r.ok) {
+              this.xui.addResult = body;
+              this.notify(`inbound added to 3x-ui (id ${body.inbound_id ?? "?"})`);
+              this.xui.newInbound = "";
+              await this.loadXuiInbounds();
+              await this.checkXuiStatus();
+            } else {
+              this.notify(`add inbound failed: ${body.detail || r.status}`, "err");
+              this.xui.addResult = body;
+            }
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.busy.xui = false;
+          }
+        },
+
+        async deleteXuiInbound(ib) {
+          if (this.busy.xui) return;
+          this.busy.xui = true;
+          try {
+            const r = await this._mutatingFetch(`/api/dashboard/xui/inbounds/${ib.id}`, {
+              method: "DELETE",
+              headers: await this._csrfHeaders(),
+            });
+            const body = await this._readBody(r);
+            if (r.ok) {
+              const bits = [`deleted inbound #${ib.id}`];
+              if (body.was_managed_clone) bits.push("clone record cleaned up");
+              this.notify(bits.join(" — "));
+              await this.loadXuiInbounds();
+              await this.checkXuiStatus();
+            } else {
+              this.notify(`delete inbound failed: ${body.detail || r.status}`, "err");
+            }
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.busy.xui = false;
+          }
+        },
+
+        async loadXuiXray() {
+          this.busy.xui = true;
+          try {
+            const r = await fetch("/api/dashboard/xui/xray", {cache: "no-store"});
+            if (!r.ok) {
+              this.notify(`xray template failed: ${r.status}`, "err");
+              return;
+            }
+            const b = await r.json();
+            this.xui.xraySetting = b.xray_setting || "";
+            this.xui.xrayResult = null;
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.busy.xui = false;
+          }
+        },
+
+        async saveXuiXray() {
+          if (this.busy.xui) return;
+          let payload;
+          try {
+            payload = JSON.parse(this.xui.xraySetting);
+          } catch (_) {
+            this.notify("xray template JSON is not valid — fix the syntax", "err");
+            return;
+          }
+          if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+            this.notify("xray template must be a JSON object", "err");
+            return;
+          }
+          this.busy.xui = true;
+          try {
+            const r = await this._mutatingFetch("/api/dashboard/xui/xray", {
+              method: "POST",
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
+              body: JSON.stringify({xray_setting: payload}),
+            });
+            const body = await this._readBody(r);
+            if (r.ok) {
+              this.xui.xrayResult = body;
+              this.notify(body.note || "xray template updated");
+            } else {
+              this.notify(`xray update failed: ${body.detail || r.status}`, "err");
+              this.xui.xrayResult = body;
+            }
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.busy.xui = false;
           }
         },
 
