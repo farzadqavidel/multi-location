@@ -68,10 +68,15 @@ without code changes.
 
 ## Install
 
+Install everything with a single command:
+
 ```bash
-sudo bash <(curl -sL https://raw.githubusercontent.com/farzadqavidel/multi-location/main/install.sh) \
-  || sudo bash <(wget -qO- https://raw.githubusercontent.com/farzadqavidel/multi-location/main/install.sh)
+sudo bash <(curl -sL https://raw.githubusercontent.com/farzadqavidel/multi-location/main/install.sh)
 ```
+
+That's it — the installer handles system dependencies, the Go toolchain, the
+`psiphon-tunnel-core` build, the Python venv, the systemd units, and the web
+panel. No manual steps required.
 
 The installer:
 

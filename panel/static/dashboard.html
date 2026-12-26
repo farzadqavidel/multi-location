@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="fa" dir="rtl" data-theme="light">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Psiphon-3X-UI — پنل مدیریت</title>
+  <title>Psiphon-3X-UI — Management Dashboard</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
   <!-- Inter (variable) — same jsDelivr CDN family as Pico/Alpine for cache locality -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5/index.css">
@@ -44,10 +44,10 @@
       width: 28px; height: 3px; border-radius: var(--no-radius-pill);
       background: var(--no-accent);
     }
-    main.container > nav a { color: var(--no-text-2); text-decoration: ne; font-size: .9rem;
+    main.container > nav a { color: var(--no-text-2); text-decoration: none; font-size: .9rem;
                              transition: color .15s ease; }
     main.container > nav a:hover { color: var(--no-accent-hi); }
-    /* خروج — a real red button with a border (was a plain text anchor). */
+    /* Logout — a real red button with a border (was a plain text anchor). */
     .logout-btn {
       background: rgba(239,68,68,.12); border: 1px solid var(--no-err);
       color: #f87171; font-size: .8rem; font-weight: 600;
@@ -59,7 +59,7 @@
     }
 
     /* ── Sidebar layout ──────────────────────────────────────── */
-    [x-cloak] { display: ne !important; }
+    [x-cloak] { display: none !important; }
     .layout { display: flex; gap: 1.5rem; align-items: flex-start; }
     .sidebar {
       flex: 0 0 13.5rem; position: sticky; top: 1rem;
@@ -75,7 +75,7 @@
       padding: .6rem .8rem; margin: 0; letter-spacing: .01em;
     }
     .sidebar-nav button:hover:not([disabled]) {
-      background: rgba(37,99,235,.08); color: var(--no-text); box-shadow: ne;
+      background: rgba(37,99,235,.08); color: var(--no-text); box-shadow: none;
     }
     .sidebar-nav button.active {
       background: rgba(37,99,235,.12); border-color: rgba(59,130,246,.35);
@@ -100,7 +100,7 @@
     .card small { color: var(--no-text-2); }
     .card p { color: var(--no-text-2); line-height: 1.55; }
 
-    /* ── کشورها table ─────────────────────────────────────── */
+    /* ── Countries table ─────────────────────────────────────── */
     /* Serve bundled flag images so a separate CDN outage cannot leave gaps.
        Country codes and names remain visible if an image is unavailable. */
     .country-flag {
@@ -109,21 +109,21 @@
       box-shadow: 0 0 0 1px var(--no-hairline);
     }
     /* Status badges — pills per the Night-Ops design language */
-    .سالم-badge {
+    .healthy-badge {
       color: var(--no-ok); font-weight: 600; font-size: .75rem;
       display: inline-flex; align-items: center; gap: .35rem;
       padding: .15rem .6rem; border-radius: var(--no-radius-pill);
       background: rgba(34,197,94,.10); border: 1px solid rgba(34,197,94,.25);
     }
-    .سالم-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%;
+    .healthy-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%;
                              background: var(--no-ok); box-shadow: 0 0 8px rgba(34,197,94,.6); }
-    .unسالم-badge {
+    .unhealthy-badge {
       color: #f87171; font-weight: 600; font-size: .75rem;
       display: inline-flex; align-items: center; gap: .35rem;
       padding: .15rem .6rem; border-radius: var(--no-radius-pill);
       background: rgba(239,68,68,.10); border: 1px solid rgba(239,68,68,.25);
     }
-    .unسالم-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%;
+    .unhealthy-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%;
                                background: #f87171; }
     .inactive-badge {
       color: var(--no-text-2); font-size: .75rem;
@@ -131,13 +131,13 @@
       padding: .15rem .6rem; border-radius: var(--no-radius-pill);
       background: rgba(255,255,255,.03); border: 1px solid var(--no-hairline);
     }
-    .busy { opacity: .55; pointer-events: ne; }
+    .busy { opacity: .55; pointer-events: none; }
     /* Hotfix #8 (Bug #c): Pico.css v2 ships its own `.grid` utility that sets
        `display: grid`, which when applied to a <table class="grid"> collapses
        native table row/column semantics (no zebra, no borders, columns drifting
        out of alignment). Plain <table> already gets Pico's native table styling,
        so we drop the class. Keep a tight cell padding override scoped to this
-       table by شناسه so the actis column stays compact. */
+       table by ID so the actions column stays compact. */
     table#countries { width: 100%; border-collapse: collapse; }
     table#countries th {
       color: var(--no-text-2); font-size: .78rem; font-weight: 600;
@@ -149,10 +149,10 @@
     table#countries tbody tr { transition: background .12s ease; }
     table#countries tbody tr:hover { background: rgba(37,99,235,.08); }
     table#countries td[data-col="name"] { white-space: normal; }
-    table#countries td[data-col="actis"] { white-space: normal; }
+    table#countries td[data-col="actions"] { white-space: normal; }
     table#countries button { margin: .1rem .15rem; }
-    /* عملیات-cell buttons are dense (4 per row) — keep them compact. */
-    table#countries td[data-col="actis"] button {
+    /* Actions-cell buttons are dense (4 per row) — keep them compact. */
+    table#countries td[data-col="actions"] button {
       font-size: .8rem; padding: .3rem .6rem; letter-spacing: .01em;
     }
     table#countries code {
@@ -173,7 +173,7 @@
     }
     input::placeholder { color: rgba(154,163,178,.55); }
     input:focus, select:focus { border-color: var(--no-accent-hi);
-                                box-shadow: 0 0 0 3px var(--no-accent-soft); outline: ne; }
+                                box-shadow: 0 0 0 3px var(--no-accent-soft); outline: none; }
     input[type="checkbox"] { accent-color: var(--no-accent); }
     input[type="file"] { color: var(--no-text-2); }
     input[type="file"]::file-selector-button {
@@ -189,7 +189,7 @@
                background: rgba(255,255,255,.015); }
     .username-fields > label > input { display: block; }
     /* Password fields with an inline show/hide eye toggle: the button is
-       absolutely positied INSشناسهE the input's right edge, so the input gets
+       absolutely positioned INSIDE the input's right edge, so the input gets
        matching right padding to keep the masked text clear of the icon.
        The button is pinned to the INPUT's own box (top:0 + the input's
        2.75rem height), NOT stretched over the wrapper: the wrapper is a line
@@ -198,16 +198,16 @@
        therefore sat visibly low against the input it overlaps. Keep the
        height here in sync with the input height rule above. */
     .pw-wrap { position: relative; display: block; max-width: 22rem; }
-    .pw-wrap input { width: 100%; max-width: ne; padding-right: 2.75rem; }
+    .pw-wrap input { width: 100%; max-width: none; padding-right: 2.75rem; }
     .pw-eye {
       position: absolute; top: 0; right: 0;
       width: 2.75rem; height: 2.75rem; padding: 0; margin: 0;
-      background: transparent; border: ne; cursor: pointer;
+      background: transparent; border: none; cursor: pointer;
       font-size: 1rem; line-height: 1;
       display: inline-flex; align-items: center; justify-content: center;
       border-radius: 0 var(--no-radius-ctl) var(--no-radius-ctl) 0;
     }
-    .pw-eye:hover:not([disabled]) { background: var(--no-input); box-shadow: ne; }
+    .pw-eye:hover:not([disabled]) { background: var(--no-input); box-shadow: none; }
     .pw-mismatch { color: var(--no-err); font-size: .8rem; margin: .35rem 0 0; font-weight: 600; }
     small { color: var(--no-text-2); }
     hr { border-color: var(--no-hairline); opacity: 1; }
@@ -221,25 +221,25 @@
       transition: background .15s ease, box-shadow .15s ease, border-color .15s ease;
     }
     button:hover:not([disabled]) { background: var(--no-accent-hi); box-shadow: 0 6px 20px var(--no-glow); }
-    button:focus-visible { outline: ne; box-shadow: 0 0 0 3px var(--no-accent-soft); }
-    button.secdary, button.outline, button.outline.secdary {
+    button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--no-accent-soft); }
+    button.secondary, button.outline, button.outline.secondary {
       background: var(--no-surface-2); border: 1px solid var(--no-hairline); color: var(--no-text);
     }
-    button.secdary:hover:not([disabled]),
+    button.secondary:hover:not([disabled]),
     button.outline:hover:not([disabled]),
-    button.outline.secdary:hover:not([disabled]) {
+    button.outline.secondary:hover:not([disabled]) {
       background: var(--no-input); border-color: rgba(59,130,246,.45);
-      color: var(--no-accent-hi); box-shadow: ne;
+      color: var(--no-accent-hi); box-shadow: none;
     }
     button.danger { background: var(--no-err); border-color: var(--no-err); }
     button.danger:hover:not([disabled]) {
       background: #DC2626; border-color: #DC2626; box-shadow: 0 6px 20px rgba(239,68,68,.35);
     }
     button.danger:focus-visible { box-shadow: 0 0 0 3px rgba(239,68,68,.35); }
-    button[disabled] { opacity: .5; pointer-events: ne; }
+    button[disabled] { opacity: .5; pointer-events: none; }
 
     /* ── Inline per-country editor row ─────────────────────────
-       The ports / enable / recle / logs editors no lger stack as cards
+       The ports / enable / reclone / logs editors no longer stack as cards
        at the bottom of the list: each country's <tbody> carries a hidden
        editor row that expands directly beneath the clicked country. The
        card is deliberately slightly smaller than the full panel width. */
@@ -257,8 +257,8 @@
       box-shadow: 0 8px 24px rgba(0,0,0,.35);
     }
     /* The logs editor is the one panel that legitimately wants more room:
-       Psiphon log lines are lg JSON, so give its article extra width (and
-       let the csole inside it size to the article, not to the nowrap table
+       Psiphon log lines are long JSON, so give its article extra width (and
+       let the console inside it size to the article, not to the nowrap table
        cell, which the pre's unwrapped text would otherwise stretch). */
     .row-editor article.logs-article {
       max-width: 54rem;
@@ -275,34 +275,34 @@
     .card > article {
       background: var(--no-surface); border: 1px solid var(--no-hairline);
       border-radius: 12px; padding: 1.1rem 1.3rem; margin-bottom: 1rem;
-      box-shadow: ne;
+      box-shadow: none;
     }
     /* …but the fieldset around the settings inputs is NOT its own box: the
        article above is the only frame (the "inner light-gray box" that had
        to go was this fieldset, not the article). Scoped to the settings
        articles so the per-country row-editor fieldsets, which live deeper
-       inside the کشورها card, keep their box. */
+       inside the Countries card, keep their box. */
     .card > article > fieldset {
       border: 0; border-radius: 0; background: transparent;
     }
     .card > article > header strong { color: var(--no-text); }
 
-    /* ── Log csoles ────────────────────────────────────────── */
-    pre.log { max-height: 24rem; overflow: auto; background: var(--no-csole); color: #D7DEE8;
+    /* ── Log consoles ────────────────────────────────────────── */
+    pre.log { max-height: 24rem; overflow: auto; background: var(--no-console); color: #D7DEE8;
               padding: .85rem 1rem; border: 1px solid var(--no-hairline);
               border-radius: var(--no-radius-ctl); font-size: .8rem;
-              /* Lg Psiphon JSON lines must wrap inside the csole instead
+              /* Long Psiphon JSON lines must wrap inside the console instead
                  of widening the (nowrap) table cell and spilling past the
                  article's right border. `overflow-wrap: anywhere` also shrinks
                  the pre's intrinsic min-content width, which is what auto
-                 table layout uses to size the cell — without it the csole
+                 table layout uses to size the cell — without it the console
                  text still stretches the row. */
               white-space: pre-wrap; overflow-wrap: anywhere; }
-    .card > pre { background: var(--no-csole); border: 1px solid var(--no-hairline);
+    .card > pre { background: var(--no-console); border: 1px solid var(--no-hairline);
                   border-radius: var(--no-radius-ctl); color: #D7DEE8;
                   font-size: .78rem; padding: .75rem .9rem; }
 
-    /* -- داشبورد overview --------------------------------------------- */
+    /* -- Dashboard overview --------------------------------------------- */
     .dashboard-grid {
       display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: .8rem; margin-bottom: 1.25rem;
@@ -332,7 +332,7 @@
     .resource-meter span { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--resource-color, var(--no-ok)); transition: width .3s ease, background-color .3s ease; }
     .resource-unavailable { color: var(--no-text-2) !important; }
     .resource-inline { display: flex; align-items: center; gap: .35rem; color: var(--no-text-2); font-size: .68rem; white-space: nowrap; }
-    .resource-inline .resource-value { color: var(--resource-color, var(--no-ok)); font-weight: 700; ft-variant-numeric: tabular-nums; }
+    .resource-inline .resource-value { color: var(--resource-color, var(--no-ok)); font-weight: 700; font-variant-numeric: tabular-nums; }
     @media (max-width: 900px) {
       .dashboard-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .resource-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -343,12 +343,12 @@
     }
 
     @media (max-width: 900px) {
-      /* Sidebar collapses into a horiztal pill row above the content.
+      /* Sidebar collapses into a horizontal pill row above the content.
          align-items must flip back to stretch: flex-start (set above so the
          desktop sidebar hugs its content) would let the content column size
          to the table's min-content width and overflow the page. */
       .layout { flex-direction: column; align-items: stretch; gap: 1rem; }
-      .sidebar { position: static; width: 100%; flex: ne; }
+      .sidebar { position: static; width: 100%; flex: none; }
       .sidebar-nav { flex-direction: row; flex-wrap: wrap; }
       .sidebar-nav button { width: auto; }
     }
@@ -362,53 +362,53 @@
   <script defer src="/static/theme.js?v=3"></script>
 </head>
 <body>
-  <main class="container dashboard-shell" x-data="appداشبورد()">
+  <main class="container dashboard-shell" x-data="appDashboard()">
     <!-- Hotfix #10 (Bug #1 / logout 8th time): the <nav> previously lived
-         OUTSشناسهE the <main x-data="appداشبورد()"> root. Alpine's
+         OUTSIDE the <main x-data="appDashboard()"> root. Alpine's
          @click.prevent (and every other Alpine directive) is only bound for
-         elements INSشناسهE the x-data root scope. The خروج anchor at line ~56
+         elements INSIDE the x-data root scope. The Logout anchor at line ~56
          was therefore NEVER wired by Alpine across ANY version of this SPA.
          All previous logout "hotfixes" (#3/#4/#5v3/#5v4/#6/#7/#8/#9) edited
          JS the browser never invoked. Moving the <nav> inside <main> is the
          first and only real logout fix. -->
     <nav class="container-fluid">
-      <ul><li><strong>Psiphon-3X-UI</strong><span class="panel-status" :class="'panel-status--' + panelStatus.te" :title="panelStatus.message" :aria-label="panelStatus.message" role="status" tabindex="0"><span class="status-dot" aria-hidden="true"></span><span class="sr-only" x-text="panelStatus.label"></span></span><span class="panel-page-name">پنل مدیریت</span></li></ul>
-      <ul class="panel-header-actis">
+      <ul><li><strong>Psiphon-3X-UI</strong><span class="panel-status" :class="'panel-status--' + panelStatus.tone" :title="panelStatus.message" :aria-label="panelStatus.message" role="status" tabindex="0"><span class="status-dot" aria-hidden="true"></span><span class="sr-only" x-text="panelStatus.label"></span></span><span class="panel-page-name">Management Dashboard</span></li></ul>
+      <ul class="panel-header-actions">
         <li><button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark theme" title="Switch to dark theme">
           <svg class="theme-icon theme-icon--moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.7A8.3 8.3 0 0 1 8.3 3.8 8.5 8.5 0 1 0 20.2 15.7Z"/></svg>
           <svg class="theme-icon theme-icon--sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
         </button></li>
-        <li><button class="logout-btn" @click.prevent="logout()">خروج</button></li>
+        <li><button class="logout-btn" @click.prevent="logout()">Logout</button></li>
       </ul>
     </nav>
 
     <div class="layout">
       <!-- -----------------------------------------------------------------
-           Side menu — replaces the old <details> drop-down sectis. Each
+           Side menu — replaces the old <details> drop-down sections. Each
            item switches the content column to the matching section card.
       ------------------------------------------------------------------ -->
       <aside class="sidebar">
         <nav class="sidebar-nav">
           <button :class="{ active: section === 'dashboard' }"
-                  @click="section = 'dashboard'">داشبورد</button>
+                  @click="section = 'dashboard'">Dashboard</button>
           <button :class="{ active: section === 'countries' }"
-                  @click="section = 'countries'">کشورها</button>
+                  @click="section = 'countries'">Countries</button>
           <button :class="{ active: section === 'xui' }"
                   @click="section = 'xui'">3x-UI</button>
           <button :class="{ active: section === 'settings' }"
-                  @click="section = 'settings'">تنظیمات</button>
+                  @click="section = 'settings'">Settings</button>
         </nav>
       </aside>
 
       <div class="content">
     <!-- -------------------------------------------------------------------
-         داشبورد overview — high-level tunnel and cle health
+         Dashboard overview — high-level tunnel and clone health
     -------------------------------------------------------------------- -->
     <section class="card" x-show="section === 'dashboard'" x-cloak>
       <div class="card-head dashboard-head">
-        <div><h3>دیدگاه کلی</h3></div>
-        <button class="outline secdary" @click="refreshAll()" :disabled="busy.countries">
-          <span x-text="busy.countries ? 'تازه‌سازیing…' : 'تازه‌سازی'"></span>
+        <div><h3>Overview</h3></div>
+        <button class="outline secondary" @click="refreshAll()" :disabled="busy.countries">
+          <span x-text="busy.countries ? 'Refreshing…' : 'Refresh'"></span>
         </button>
       </div>
       <div class="resource-grid" aria-label="Live server resource usage">
@@ -424,42 +424,42 @@
       </div>
       <div class="dashboard-grid">
         <article class="dashboard-stat info">
-          <small>کشورها</small>
+          <small>Countries</small>
           <strong x-text="dashboardStats.total"></strong>
-          <p x-text="`${dashboardStats.فعال} فعال`"></p>
+          <p x-text="`${dashboardStats.enabled} enabled`"></p>
         </article>
-        <article class="dashboard-stat" :class="dashboardStats.active === dashboardStats.فعال && dashboardStats.فعال ? 'ok' : 'warn'">
-          <small>تونل‌های فعال</small>
+        <article class="dashboard-stat" :class="dashboardStats.active === dashboardStats.enabled && dashboardStats.enabled ? 'ok' : 'warn'">
+          <small>Active tunnels</small>
           <strong x-text="dashboardStats.active"></strong>
-          <p x-text="dashboardStats.فعال ? dashboardStats.active + '/' + dashboardStats.فعال + ' فعال' : 'Ne فعال'"></p>
+          <p x-text="dashboardStats.enabled ? dashboardStats.active + '/' + dashboardStats.enabled + ' enabled' : 'None enabled'"></p>
         </article>
-        <article class="dashboard-stat" :class="dashboardStats.سالم === dashboardStats.لینک‌شده && dashboardStats.لینک‌شده ? 'ok' : 'warn'">
-          <small>inboundهای سالم</small>
-          <strong x-text="dashboardStats.سالم"></strong>
-          <p x-text="dashboardStats.لینک‌شده ? dashboardStats.سالم + '/' + dashboardStats.لینک‌شده + ' لینک‌شده' : 'Ne لینک‌شده'"></p>
+        <article class="dashboard-stat" :class="dashboardStats.healthy === dashboardStats.linked && dashboardStats.linked ? 'ok' : 'warn'">
+          <small>Healthy inbounds</small>
+          <strong x-text="dashboardStats.healthy"></strong>
+          <p x-text="dashboardStats.linked ? dashboardStats.healthy + '/' + dashboardStats.linked + ' linked' : 'None linked'"></p>
         </article>
         <article class="dashboard-stat" :class="dashboardStats.attention ? 'warn' : 'ok'">
-          <small>نیاز به توجه</small>
+          <small>Needs attention</small>
           <strong x-text="dashboardStats.attention"></strong>
-          <p x-text="dashboardStats.attention ? 'بررسی لازم است' : 'همه در order'"></p>
+          <p x-text="dashboardStats.attention ? 'Review needed' : 'All clear'"></p>
         </article>
       </div>
     </section>
 
     <!-- -------------------------------------------------------------------
-         کشورها panel — list + enable/disable + delete
+         Countries panel — list + enable/disable + delete
     -------------------------------------------------------------------- -->
     <section class="card" x-show="section === 'countries'">
-      <div class="card-head"><h3>کشورها</h3> <small x-text="`(${countries.length})`"></small></div>
+      <div class="card-head"><h3>Countries</h3> <small x-text="`(${countries.length})`"></small></div>
       <table id="countries">
         <thead>
           <tr>
-            <th>کد</th><th>نام</th><th>فعال</th><th>SOCKS</th><th>عمومی</th>
-            <th>واحد</th><th>inbound</th><th>سالم</th><th>عملیات</th>
+            <th>Code</th><th>Name</th><th>Enabled</th><th>SOCKS</th><th>Public</th>
+            <th>Unit</th><th>Inbound</th><th>Healthy</th><th>Actions</th>
           </tr>
         </thead>
         <tbody x-show="!countries.length">
-          <tr><td colspan="9"><em>کمی کشور تنظیم نشده است.</em></td></tr>
+          <tr><td colspan="9"><em>No countries configured.</em></td></tr>
         </tbody>
         <!-- One <tbody> per country so the editor panels can expand in a row
              DIRECTLY BENEATH the clicked country instead of stacking at the
@@ -471,62 +471,62 @@
               <td><code x-text="c.code"></code></td>
               <td data-col="name"><img class="country-flag" :src="'/static/flags/' + c.code.toLowerCase() + '.png'" :alt="c.flag" @error="$el.hidden = true"><span x-text="c.name"></span></td>
               <td>
-                <input type="checkbox" :checked="c.فعال"
-                       @change="toggleفعال(c, $event.target.checked)">
+                <input type="checkbox" :checked="c.enabled"
+                       @change="toggleEnabled(c, $event.target.checked)">
               </td>
               <td x-text="c.socks_port ?? '—'"></td>
               <td x-text="c.public_port ?? '—'"></td>
               <td>
-                <span x-text="c.unit_active ? '▲ فعال' : '▼ غیرفعال'"
-                      :class="c.unit_active ? 'سالم-badge' : 'inactive-badge'"></span>
+                <span x-text="c.unit_active ? '▲ active' : '▼ inactive'"
+                      :class="c.unit_active ? 'healthy-badge' : 'inactive-badge'"></span>
               </td>
               <td x-text="c.inbound_id ?? '—'"></td>
               <td>
-                <span x-text="c.سالم ? 'سالم' : (c.inbound_id ? 'unسالم' : '—')"
-                      :class="c.سالم ? 'سالم-badge' : (c.inbound_id ? 'unسالم-badge' : 'inactive-badge')"></span>
+                <span x-text="c.healthy ? 'healthy' : (c.inbound_id ? 'unhealthy' : '—')"
+                      :class="c.healthy ? 'healthy-badge' : (c.inbound_id ? 'unhealthy-badge' : 'inactive-badge')"></span>
               </td>
-              <td data-col="actis">
-                <!-- Phase 29 (item 1): the لاگ‌ها button is frozen for disabled
+              <td data-col="actions">
+                <!-- Phase 29 (item 1): the Logs button is frozen for disabled
                      countries too. Phase 28 deliberately left it clickable
                      (reading a disabled country's log is how you find out why
                      it is disabled), but the operator wants every action in
                      this cell inert so a stray click cannot land on a country
                      that has no tunnel. All four buttons now gate on
-                     c.فعال. -->
-                <button class="outline secdary" @click="viewلاگ‌ها(c)"
-                        :disabled="!c.فعال">لاگ‌ها</button>
-                <button class="outline" @click="openپورتs(c)"
-                        :disabled="!c.فعال">ویرایش پورت‌ها</button>
+                     c.enabled. -->
+                <button class="outline secondary" @click="viewLogs(c)"
+                        :disabled="!c.enabled">Logs</button>
+                <button class="outline" @click="openPorts(c)"
+                        :disabled="!c.enabled">Edit ports</button>
                 <!-- Phase 25 (Feature D): swap the 3x-ui template inbound for
                      this country. Opens a modal listing all available
                      inbounds so the operator picks a different template. -->
-                <button class="outline" @click="openEditinbound(c)"
-                        :disabled="!c.فعال">ویرایش inbound</button>
+                <button class="outline" @click="openEditInbound(c)"
+                        :disabled="!c.enabled">Edit inbound</button>
                 <!-- Phase 28 (item 3): ping THIS country's tunnel. After the
-                     country is فعال a 10 s cooldown runs so the operator
+                     country is enabled a 10 s cooldown runs so the operator
                      cannot ping before Psiphon has finished establishing the
                      tunnel (which would report a false failure). -->
                 <button class="outline" @click="pingCountry(c)"
-                        :disabled="!c.فعال || busy.ping === c.code || (cooldown[c.code] ?? 0) > 0"
+                        :disabled="!c.enabled || busy.ping === c.code || (cooldown[c.code] ?? 0) > 0"
                         :aria-busy="busy.ping === c.code"
-                        x-text="busy.ping === c.code ? 'در حال پین‌زدن…'
+                        x-text="busy.ping === c.code ? 'Pinging…'
                                 : ((cooldown[c.code] ?? 0) > 0
-                                   ? `تست پین (${cooldown[c.code]})`
-                                   : 'تست پین')"></button>
+                                   ? `Ping test (${cooldown[c.code]})`
+                                   : 'Ping test')"></button>
                 <!-- Last ping outcome for this country, kept next to the
                      button so a multi-country comparison is readable at a
                      glance rather than only in the transient toast. -->
                 <span x-show="pingResult[c.code]"
-                      :class="pingResult[c.code]?.ok ? 'سالم-badge' : 'unسالم-badge'"
+                      :class="pingResult[c.code]?.ok ? 'healthy-badge' : 'unhealthy-badge'"
                       x-text="pingResult[c.code]?.ok
                               ? `${pingResult[c.code].latency_ms} ms`
-                              : 'بدون خروجی'"></span>
-                <!-- Hotfix #11 (Bug #4): the حذف button + the deleteCountry()
+                              : 'no egress'"></span>
+                <!-- Hotfix #11 (Bug #4): the Delete button + the deleteCountry()
                      method below were removed at the operator's request — the
-                     only country-level actis now are editing ports, editing
+                     only country-level actions now are editing ports, editing
                      inbound, and viewing logs. The backend DELETE
                      /api/dashboard/countries/{code} route is kept (so tests/api
-                     surface stays stable) but is no lger reachable from the
+                     surface stays stable) but is no longer reachable from the
                      SPA. -->
               </td>
             </tr>
@@ -535,90 +535,94 @@
                  the clicked country's row ever shows content. -->
             <tr class="row-editor" x-show="editorOpenFor(c.code)" x-cloak>
               <td colspan="9">
-                <!-- ویرایش پورت‌ها -->
+                <!-- Edit ports -->
                 <article x-show="ports.open && ports.code === c.code" x-cloak>
-                  <header><strong x-text="`ویرایش پورت‌ها — ${ports.code}`"></strong></header>
+                  <header><strong x-text="`Edit ports — ${ports.code}`"></strong></header>
                   <fieldset :disabled="busy.ports">
-                    <label>پورت SOCKS (داخلی)
+                    <label>SOCKS port (internal)
                       <input type="number" min="1024" max="65535" x-model.number="ports.socks">
                     </label>
-                    <label>عمومی port (3x-ui listener)
+                    <label>Public port (3x-ui listener)
                       <input type="number" min="1" max="65535" x-model.number="ports.public">
                     </label>
-                    <small>اعمال دوباره، تنظیمات Psiphon هر کشور را بازنویسی، تونل راراه‌اندازی مجدد و inbound مطابقت 3x-ui را کلونی‌سازی مجدد می‌کند تا remark + listener با پورت عمومی جدید یکسان باشد.</small>
+                    <small>Re-apply rewrites the per-country Psiphon config, restarts the tunnel, and re-clones the
+                      matching 3x-ui inbound so the remark + listener match the new public port.</small>
                   </fieldset>
                   <footer>
-                    <button class="secdary" @click="closeپورتs()">لغو</button>
-                    <button @click="submitپورتs()">اعمال دوباره</button>
+                    <button class="secondary" @click="closePorts()">Cancel</button>
+                    <button @click="submitPorts()">Re-apply</button>
                   </footer>
                 </article>
 
-                <!-- فعال‌سازی with ports (Hotfix #10 Bug #3 + Phase 25 Feature A):
-                     shown when the operator toggles فعال on a country that
-                     has no پورتAssignment yet. Collects socks+public ports and
-                     an optial cle-from inbound, then PATCHes everything in
+                <!-- Enable with ports (Hotfix #10 Bug #3 + Phase 25 Feature A):
+                     shown when the operator toggles Enabled on a country that
+                     has no PortAssignment yet. Collects socks+public ports and
+                     an optional clone-from inbound, then PATCHes everything in
                      one shot. -->
                 <article x-show="ports.enable_open && ports.enable_code === c.code" x-cloak>
-                  <header><strong x-text="`فعال‌سازی ${ports.enable_code} — اختصاص پورت‌ها + inbound`"></strong></header>
+                  <header><strong x-text="`Enable ${ports.enable_code} — assign ports + inbound`"></strong></header>
                   <fieldset :disabled="busy.ports">
-                    <label>پورت SOCKS (داخلی)
+                    <label>SOCKS port (internal)
                       <input type="number" min="1024" max="65535" x-model.number="ports.enable_socks">
                     </label>
-                    <label>عمومی port (3x-ui listener)
+                    <label>Public port (3x-ui listener)
                       <input type="number" min="1" max="65535" x-model.number="ports.enable_public">
                     </label>
-                    <small>برای استفاده از پیش‌نهاده‌های پیشنهادی هوشمند، خالی یا صفر بگذارید.</small>
-                    <label>کپی از inbound (قالب 3x-ui) — <em>اختیاری</em>
+                    <small>Leave blank/zero to use the smart-recommendation defaults.</small>
+                    <label>Clone from inbound (3x-ui template) — <em>optional</em>
                       <select x-model.number="ports.enable_inbound_id">
-                        <option :value="0" selected>— no cle on enable —</option>
+                        <option :value="0" selected>— no clone on enable —</option>
                         <template x-for="i in ports.enable_inbounds" :key="i.id">
                           <option :value="i.id"
-                                  x-text="`#${i.id} — ${i.remark || '(بدون remark)'} (${i.protocol} :${i.port})`"></option>
+                                  x-text="`#${i.id} — ${i.remark || '(no remark)'} (${i.protocol} :${i.port})`"></option>
                         </template>
                       </select>
                     </label>
                     <small x-show="!ports.enable_inbounds.length">
-                      در حال دریافت inboundها… — اگر لیست خالی بماند، اطلاعات اعتبار 3x-ui شما هنوز ذخیره نشده است؛ مرحله اطلاعات اعتبار ویزارد را اجرا کنید.
+                      Fetching inbounds… — if the list stays empty your 3x-ui credentials
+                      have not been cached yet; run the wizard's creds step.
                     </small>
                   </fieldset>
                   <footer>
-                    <button class="secdary" @click="cancelEnableWithپورتs()">لغو</button>
-                    <button @click="cfirmEnableWithپورتs()">فعال‌سازی & apply</button>
+                    <button class="secondary" @click="cancelEnableWithPorts()">Cancel</button>
+                    <button @click="confirmEnableWithPorts()">Enable & apply</button>
                   </footer>
                 </article>
 
-                <!-- ویرایش inbound (Phase 25 Feature D) -->
-                <article x-show="recle.open && recle.code === c.code" x-cloak>
-                  <header><strong x-text="`ویرایش inbound — ${recle.code}`"></strong></header>
-                  <fieldset :disabled="busy.recle">
-                    <label>یک inbound قالب 3x-ui جدید برای کپی برای این کشور انتخاب کنید
-                      <select x-model.number="recle.inbound_id">
-                        <option :value="0" disabled selected>— انتخاب inbound —</option>
-                        <template x-for="i in recle.inbounds" :key="i.id">
+                <!-- Edit inbound (Phase 25 Feature D) -->
+                <article x-show="reclone.open && reclone.code === c.code" x-cloak>
+                  <header><strong x-text="`Edit inbound — ${reclone.code}`"></strong></header>
+                  <fieldset :disabled="busy.reclone">
+                    <label>Pick a new 3x-ui template inbound to clone for this country
+                      <select x-model.number="reclone.inbound_id">
+                        <option :value="0" disabled selected>— select inbound —</option>
+                        <template x-for="i in reclone.inbounds" :key="i.id">
                           <option :value="i.id"
-                                  x-text="`#${i.id} — ${i.remark || '(بدون remark)'} (${i.protocol} :${i.port})`"></option>
+                                  x-text="`#${i.id} — ${i.remark || '(no remark)'} (${i.protocol} :${i.port})`"></option>
                         </template>
                       </select>
                     </label>
-                    <small x-show="!recle.inbounds.length">
-                      در حال دریافت inboundها… — اگر لیست خالی بماند، اطلاعات اعتبار 3x-ui شما هنوز ذخیره نشده است؛ مرحله اطلاعات اعتبار ویزارد را اجرا کنید.
+                    <small x-show="!reclone.inbounds.length">
+                      Fetching inbounds… — if the list stays empty your 3x-ui credentials
+                      have not been cached yet; run the wizard's creds step.
                     </small>
-                    <small>کپی موجود حذف و جایگزین می‌شود. واحد تونل پس از تغییر اعمال مجدد می‌شود.</small>
+                    <small>The existing clone is deleted and replaced. The tunnel unit
+                      re-applies after the swap.</small>
                   </fieldset>
                   <footer>
-                    <button class="secdary" @click="closeEditinbound()">لغو</button>
-                    <button @click="submitEditinbound()"
-                            :disabled="!recle.inbound_id || recle.inbound_id === 0">
-                      اعمال inbound جدید
+                    <button class="secondary" @click="closeEditInbound()">Cancel</button>
+                    <button @click="submitEditInbound()"
+                            :disabled="!reclone.inbound_id || reclone.inbound_id === 0">
+                      Apply new inbound
                     </button>
                   </footer>
                 </article>
 
-                <!-- لاگ‌ها -->
+                <!-- Logs -->
                 <article class="logs-article" x-show="logs.open && logs.code === c.code" x-cloak>
-                  <header><strong x-text="`لاگ‌ها — ${logs.code}`"></strong></header>
+                  <header><strong x-text="`Logs — ${logs.code}`"></strong></header>
                   <fieldset>
-                    <label>تعداد سطرهای پایینی
+                    <label>Lines to tail
                       <input type="number" min="1" max="5000" x-model.number="logs.linesInput">
                     </label>
                     <!-- Hotfix #9 (Bug #5v6): Alpine's x-for requires a SINGLE
@@ -627,8 +631,8 @@
                     <pre class="log"><template x-for="ln in logs.lines"><div><span x-text="ln"></span><br></div></template></pre>
                   </fieldset>
                   <footer>
-                    <button class="secdary" @click="closeلاگ‌ها()">بستن</button>
-                    <button @click="loadلاگ‌ها(logs.code, logs.linesInput)">بارگذاری مجدد</button>
+                    <button class="secondary" @click="closeLogs()">Close</button>
+                    <button @click="loadLogs(logs.code, logs.linesInput)">Reload</button>
                   </footer>
                 </article>
               </td>
@@ -640,83 +644,81 @@
 
     <!-- ---------------------------------------------------------------------
          3x-UI manager - the legacy bash.sh option-9 "Panel 3x-ui
-         Integration" ported to the web panel. اتصال + certificate
+         Integration" ported to the web panel. Connection + certificate
          check, credentials management, arbitrary inbound add/delete, and
          xray template view/update.
     -------------------------------------------------------------------- -->
     <section class="card xui-section" x-show="section === 'xui'" x-cloak>
       <div class="card-head"><h3>3x-UI Panel</h3> <small>3x-ui manager</small></div>
 
-      <!-- اتصال + certificate status -->
+      <!-- Connection + certificate status -->
       <article>
-        <header><strong>اتصال</strong>
-          <span x-show="xui.status.متصل" class="سالم-badge">متصل</span>
-          <span x-show="!xui.status.متصل" class="unسالم-badge">not متصل</span>
+        <header><strong>Connection</strong>
+          <span x-show="xui.status.connected" class="healthy-badge">connected</span>
+          <span x-show="!xui.status.connected" class="unhealthy-badge">not connected</span>
         </header>
         <p><small x-text="xui.status.detail"></small></p>
         <p x-show="xui.status.base_url">
-          <small>پنل: <code x-text="xui.status.base_url"></code> - کاربر: <code x-text="xui.status.username"></code></small>
+          <small>Panel: <code x-text="xui.status.base_url"></code></small>
         </p>
         <p x-show="xui.status.inbound_count != null">
-          <small>inbounds visible: <code x-text="xui.status.inbound_count"></code></small>
+          <small>Inbounds visible: <code x-text="xui.status.inbound_count"></code></small>
         </p>
         <p x-show="xui.status.certificate && xui.status.certificate.checked">
           <small>
-             گواهینامه:
-            <span x-show="xui.status.certificate.اعتبارسنجی‌شده" class="سالم-badge">اعتبارسنجی‌شده</span>
-            <span x-show="!xui.status.certificate.اعتبارسنجی‌شده" class="unسالم-badge">not اعتبارسنجی‌شده</span>
+            Certificate:
+            <span x-show="xui.status.certificate.verified" class="healthy-badge">verified</span>
+            <span x-show="!xui.status.certificate.verified" class="unhealthy-badge">not verified</span>
             - <span x-text="xui.status.certificate.detail"></span>
           </small>
         </p>
         <footer style="display:flex; gap:.6rem; justify-content:flex-end;">
-          <button class="outline secdary" @click="checkXuiStatus()" :disabled="busy.xui">
-            <span x-text="busy.xui ? 'در حال بررسی…' : 'بررسی مجدد اتصال'"></span>
+          <button class="outline secondary" @click="checkXuiStatus()" :disabled="busy.xui">
+            <span x-text="busy.xui ? 'Checking...' : 'Recheck connection'"></span>
           </button>
         </footer>
       </article>
 
       <!-- Credentials -->
       <article>
-        <header><strong>اطلاعات اعتبار 3x-ui</strong></header>
-        <p><small>Stored 3x-ui API credentials (encrypted at rest). Changing them verifies the login before saving.</small></p>
+        <header><strong>3x-ui credentials</strong></header>
+        <p><small>Stored 3x-ui connection (encrypted at rest). Enter the panel URL and an API token created in the 3x-ui panel. The connection is verified before saving.</small></p>
         <fieldset :disabled="busy.xui">
           <label>Panel URL
-            <input type="text" x-model="xui.creds.base_url" placeholder="http://127.0.0.1:2053/" autocomplete="خاموش">
+            <input type="text" x-model="xui.creds.base_url" placeholder="http://127.0.0.1:2053/" autocomplete="off">
           </label>
-          <label>Username
-            <input type="text" x-model="xui.creds.username" autocomplete="خاموش" placeholder="admin">
-          </label>
-          <label>Password
+          <label>API token
             <span class="pw-wrap">
               <input :type="xui.creds.reveal ? 'text' : 'password'"
-                     x-model="xui.creds.password" autocomplete="new-password">
+                     x-model="xui.creds.api_token" autocomplete="off"
+                     placeholder="Create it in the 3x-ui panel and paste it here">
               <button type="button" class="pw-eye" @click="xui.creds.reveal = !xui.creds.reveal"
                       :aria-pressed="xui.creds.reveal"
-                      :title="xui.creds.reveal ? 'Hide password' : 'Show password'"
-                      aria-label="Toggle password visibility"
+                      :title="xui.creds.reveal ? 'Hide token' : 'Show token'"
+                      aria-label="Toggle token visibility"
                       x-text="xui.creds.reveal ? '\u{1F44B}' : '\u{1F440}'"></button>
             </span>
           </label>
           <p x-show="xui.creds.stored" class="credential-note">
-            <small>اکنون ذخیره‌شده: <code x-text="xui.creds.base_url"></code> - <code x-text="xui.creds.username"></code> - رمزعبور <code x-text="xui.creds.password_masked"></code></small>
+            <small>Currently stored: <code x-text="xui.creds.base_url"></code> - token <code x-text="xui.creds.api_token_masked"></code></small>
           </p>
         </fieldset>
         <footer style="display:flex; gap:.6rem; justify-content:flex-end; flex-wrap:wrap;">
-          <button class="danger" x-show="xui.creds.cfigured" @click="deleteXuiCredentials()" :disabled="busy.xui">حذف اطلاعات اعتبار</button>
-          <button @click="saveXuiCredentials()" :disabled="busy.xui || !xui.creds.base_url || !xui.creds.username || !xui.creds.password">ذخیره اطلاعات اعتبار</button>
+          <button class="danger" x-show="xui.creds.configured" @click="deleteXuiCredentials()" :disabled="busy.xui">Delete credentials</button>
+          <button @click="saveXuiCredentials()" :disabled="busy.xui || !xui.creds.base_url || !xui.creds.api_token">Save credentials</button>
         </footer>
       </article>
 
-      <!-- inbounds: list + add arbitrary + delete -->
+      <!-- Inbounds: list + add arbitrary + delete -->
       <article>
-        <header><strong>inbounds</strong>
+        <header><strong>Inbounds</strong>
           <small x-text="`(${xui.inbounds.length})`"></small>
         </header>
-        <p><small>All 3x-ui inbounds. هر JSON inbound مورد نظر را اضافه کنید — پنل آن را عیناً به 3x-ui ارسال می‌کند. حذف یک کپی مدیریت‌شده توسط پنل نیز قانون مسیریابی آن را تمیز می‌کند.</small></p>
+        <p><small>All 3x-ui inbounds. Add any inbound JSON you want - the panel POSTs it to 3x-ui verbatim. Deleting a panel-managed clone also cleans up its routing rule.</small></p>
 
         <table class="inbounds" x-show="xui.inbounds.length">
           <thead>
-            <tr><th>شناسه</th><th>remark</th><th>پروتکل</th><th>پورت</th><th>tag</th><th>فعال</th><th>عملیات</th></tr>
+            <tr><th>ID</th><th>Remark</th><th>Protocol</th><th>Port</th><th>Tag</th><th>Enabled</th><th>Actions</th></tr>
           </thead>
           <tbody>
             <template x-for="ib in xui.inbounds" :key="ib.id">
@@ -726,79 +728,79 @@
                 <td><code x-text="ib.protocol"></code></td>
                 <td x-text="ib.port"></td>
                 <td x-text="ib.tag || '-'"></td>
-                <td><span :class="ib.فعال ? 'سالم-badge' : 'inactive-badge'" x-text="ib.فعال ? 'on' : 'خاموش'"></span></td>
+                <td><span :class="ib.enabled ? 'healthy-badge' : 'inactive-badge'" x-text="ib.enabled ? 'on' : 'off'"></span></td>
                 <td>
-                  <button class="danger" @click="deleteXuiinbound(ib)" :disabled="busy.xui">حذف</button>
+                  <button class="danger" @click="deleteXuiInbound(ib)" :disabled="busy.xui">Delete</button>
                 </td>
               </tr>
             </template>
           </tbody>
         </table>
-        <p x-show="!xui.inbounds.length" class="empty-note"><em>هیچ inbound یافت نشد.</em></p>
+        <p x-show="!xui.inbounds.length" class="empty-note"><em>No inbounds found.</em></p>
 
         <hr>
-        <label>افزودن inbound (JSON)
-          <textarea x-model="xui.newinbound" rows="10" spellcheck="false"
-                    placeholder='{"remark":"my-node","enable":true,"listen":"","port":12345,"protocol":"vless","tag":"my-in","settings":{},"streamتنظیمات":{}}'></textarea>
+        <label>Add inbound (JSON)
+          <textarea x-model="xui.newInbound" rows="10" spellcheck="false"
+                    placeholder='{"remark":"my-node","enable":true,"listen":"","port":12345,"protocol":"vless","tag":"my-in","settings":{},"streamSettings":{}}'></textarea>
         </label>
-        <p><small>یک objeto JSON inbound کامل را بپردازید. این بر اساس همان‌گونه که هست به 3x-ui ارسال می‌شود.</small></p>
+        <p><small>Paste a complete inbound JSON object. It is sent to 3x-ui exactly as-is.</small></p>
         <footer style="display:flex; gap:.6rem; justify-content:flex-end;">
-          <button @click="addXuiinbound()" :disabled="busy.xui">افزودن به 3x-ui</button>
+          <button @click="addXuiInbound()" :disabled="busy.xui">Add to 3x-ui</button>
         </footer>
         <pre x-show="xui.addResult" class="log"><code x-text="JSON.stringify(xui.addResult, null, 2)"></code></pre>
       </article>
 
-      <!-- قالب Xray -->
+      <!-- Xray template -->
       <article>
-        <header><strong>قالب Xray</strong></header>
-        <p><small>View or update the 3x-ui Xray cfiguration template. Updates are validated by 3x-ui and hot-reload the running core.</small></p>
+        <header><strong>Xray template</strong></header>
+        <p><small>View or update the 3x-ui Xray configuration template. Updates are validated by 3x-ui and hot-reload the running core.</small></p>
         <fieldset :disabled="busy.xui">
-          <label>JSON قالب
+          <label>Template JSON
             <textarea x-model="xui.xraySetting" rows="12" spellcheck="false"></textarea>
           </label>
         </fieldset>
         <footer style="display:flex; gap:.6rem; justify-content:flex-end; flex-wrap:wrap;">
-          <button class="outline secdary" @click="loadXuiXray()" :disabled="busy.xui">بارگذاری مجدد template</button>
-          <button @click="saveXuiXray()" :disabled="busy.xui">به‌روزرسانی قالب</button>
+          <button class="outline secondary" @click="loadXuiXray()" :disabled="busy.xui">Reload template</button>
+          <button @click="saveXuiXray()" :disabled="busy.xui">Update template</button>
         </footer>
         <pre x-show="xui.xrayResult" class="log"><code x-text="JSON.stringify(xui.xrayResult, null, 2)"></code></pre>
       </article>
     </section>
 
     <!-- -------------------------------------------------------------------
-         تنظیمات — re-apply, backup/restore, rotate password, panel port
+         Settings — re-apply, backup/restore, rotate password, panel port
     -------------------------------------------------------------------- -->
     <section class="card" x-show="section === 'settings'" x-cloak>
-      <div class="card-head"><h3>تنظیمات</h3></div>
+      <div class="card-head"><h3>Settings</h3></div>
       <article>
-        <header><strong>اعمال دوباره everything</strong></header>
-        <p>Rebuild tunnel cfigs and repair unسالم cles.</p>
+        <header><strong>Re-apply everything</strong></header>
+        <p>Rebuild tunnel configs and repair unhealthy clones.</p>
         <button @click="reapplyAll()" :disabled="busy.reapply"
-                :class="{ busy: busy.reapply }">اعمال دوباره whole panel</button>
+                :class="{ busy: busy.reapply }">Re-apply whole panel</button>
         <pre x-show="reapply.result" class="log"><code x-text="JSON.stringify(reapply.result, null, 2)"></code></pre>
       </article>
       <article>
-        <header><strong>پشتیبان / بازیابی</strong></header>
-        <p>ذخیره یا بازیابی داده‌های پنل.</p>
-        <button @click="downloadBackup()" :disabled="busy.backup">دانلود پشتیبان</button>
+        <header><strong>Backup / Restore</strong></header>
+        <p>Save or restore panel data.</p>
+        <button @click="downloadBackup()" :disabled="busy.backup">Download backup</button>
         <hr>
-        <label>بازیابی از آرشیو tar
+        <label>Restore from tar archive
           <input type="file" accept=".tar,application/x-tar" @change="uploadRestore($event)">
         </label>
         <pre x-show="restore.result" class="log"><code x-text="JSON.stringify(restore.result, null, 2)"></code></pre>
       </article>
       <article>
-        <header><strong>تغییر نام کاربری مدیر</strong></header>
+        <header><strong>Change admin username</strong></header>
         <fieldset class="username-fields" :disabled="busy.user">
-          <label>نام کاربری فعلی مدیر
+          <label>Current admin username
             <input id="current-admin-username" type="text" x-model="username.current"
-                   autocomplete="خاموش" autocapitalize="ne" spellcheck="false">
+                   autocomplete="off" autocapitalize="none" spellcheck="false">
           </label>
-          <label>نام کاربری جدید (۳ تا ۶۴ نویسه؛ حروف، اعداد، <code>. _ -</code>)
-            <input type="text" x-model="username.next" autocomplete="خاموش"
-                   autocapitalize="ne" spellcheck="false" placeholder="new-username">
+          <label>New username (3–64 chars; letters, digits, <code>. _ -</code>)
+            <input type="text" x-model="username.next" autocomplete="off"
+                   autocapitalize="none" spellcheck="false" placeholder="new-username">
           </label>
-          <label>رمزعبور فعلی <span class="pw-wrap">
+          <label>Current password <span class="pw-wrap">
               <input :type="username.reveal ? 'text' : 'password'"
                      x-model="username.password" autocomplete="current-password">
               <button type="button" class="pw-eye" @click="username.reveal = !username.reveal"
@@ -808,13 +810,13 @@
                       x-text="username.reveal ? '🙈' : '👁'"></button>
             </span></label>
         </fieldset>
-        <p><small>دردخول بعدی، نام جدید را استفاده کنید.</small></p>
-        <footer><button @click="changeUsername()" :disabled="busy.user">تغییر نام کاربری</button></footer>
+        <p><small>Use the new name next time you sign in.</small></p>
+        <footer><button @click="changeUsername()" :disabled="busy.user">Change username</button></footer>
       </article>
       <article>
-        <header><strong>تغییر رمزعبور مدیر</strong></header>
+        <header><strong>Rotate admin password</strong></header>
         <fieldset :disabled="busy.rotate">
-          <label>رمزعبور فعلی <span class="pw-wrap">
+          <label>Current password <span class="pw-wrap">
               <input :type="rotate.revealCurrent ? 'text' : 'password'"
                      x-model="rotate.current" autocomplete="current-password">
               <button type="button" class="pw-eye" @click="rotate.revealCurrent = !rotate.revealCurrent"
@@ -823,7 +825,7 @@
                       aria-label="Toggle current password visibility"
                       x-text="rotate.revealCurrent ? '🙈' : '👁'"></button>
             </span></label>
-          <label>رمزعبور جدید (۸ نویسه یا بیشتر) <span class="pw-wrap">
+          <label>New password (>= 8 chars) <span class="pw-wrap">
               <input :type="rotate.revealNext ? 'text' : 'password'"
                      x-model="rotate.next" autocomplete="new-password">
               <button type="button" class="pw-eye" @click="rotate.revealNext = !rotate.revealNext"
@@ -832,48 +834,48 @@
                       aria-label="Toggle new password visibility"
                       x-text="rotate.revealNext ? '🙈' : '👁'"></button>
             </span></label>
-          <label>Cfirm new password <span class="pw-wrap">
-              <input :type="rotate.revealCfirm ? 'text' : 'password'"
-                     x-model="rotate.cfirm" autocomplete="new-password">
-              <button type="button" class="pw-eye" @click="rotate.revealCfirm = !rotate.revealCfirm"
-                      :aria-pressed="rotate.revealCfirm"
-                      :title="rotate.revealCfirm ? 'Hide password' : 'Show password'"
-                      aria-label="Toggle cfirm password visibility"
-                      x-text="rotate.revealCfirm ? '🙈' : '👁'"></button>
+          <label>Confirm new password <span class="pw-wrap">
+              <input :type="rotate.revealConfirm ? 'text' : 'password'"
+                     x-model="rotate.confirm" autocomplete="new-password">
+              <button type="button" class="pw-eye" @click="rotate.revealConfirm = !rotate.revealConfirm"
+                      :aria-pressed="rotate.revealConfirm"
+                      :title="rotate.revealConfirm ? 'Hide password' : 'Show password'"
+                      aria-label="Toggle confirm password visibility"
+                      x-text="rotate.revealConfirm ? '🙈' : '👁'"></button>
             </span></label>
-          <p x-show="rotate.next && rotate.cfirm && rotate.next !== rotate.cfirm"
-             class="pw-mismatch">رمزعبورها یکسان نیستند.</p>
+          <p x-show="rotate.next && rotate.confirm && rotate.next !== rotate.confirm"
+             class="pw-mismatch">Passwords do not match.</p>
         </fieldset>
         <footer><button @click="rotatePassword()"
-                        :disabled="busy.rotate || !rotate.next || rotate.next !== rotate.cfirm">تغییر رمزعبور</button></footer>
+                        :disabled="busy.rotate || !rotate.next || rotate.next !== rotate.confirm">Rotate password</button></footer>
       </article>
       <article>
-        <header><strong>تغییر پورت پنل</strong></header>
+        <header><strong>Change panel port</strong></header>
         <fieldset :disabled="busy.port">
-          <label>پورت listen جدید پنl
+          <label>New panel listen port
             <input type="number" min="1024" max="65535" x-model.number="port.new">
           </label>
         </fieldset>
-        <footer><button @click="changePanelپورت()">تغییر پورت</button></footer>
+        <footer><button @click="changePanelPort()">Change port</button></footer>
       </article>
       <article>
         <header><strong>HTTPS (TLS)</strong>
-          <span x-show="tls.active" class="سالم-badge">https فعال</span>
-          <span x-show="!tls.active" class="inactive-badge">TLS پنل فعال نیست</span>
+          <span x-show="tls.active" class="healthy-badge">https active</span>
+          <span x-show="!tls.active" class="inactive-badge">no active panel TLS</span>
         </header>
-        <p>برای استفاده از گواهینامه و فایل کلید مطابقت‌دار.</p>
+        <p>Use matching certificate and key files.</p>
         <fieldset :disabled="busy.tls">
-          <label>عمومی Key Path
+          <label>Public Key Path
             <input type="text" x-model="tls.cert" placeholder="/root/cert/ip/fullchain.pem">
           </label>
-          <label>مسیر کلید خصوصی
+          <label>Private Key Path
             <input type="text" x-model="tls.key" placeholder="/root/cert/ip/privkey.pem">
           </label>
         </fieldset>
         <p><small x-text="tls.status"></small></p>
         <footer style="display:flex; gap:.6rem; justify-content:flex-end;">
-          <button class="danger" x-show="tls.فعال" @click="disableHttps()" :disabled="busy.tls">غیرفعال‌سازی HTTPS</button>
-          <button @click="applyHttps()" :disabled="busy.tls">فعال‌سازی HTTPS</button>
+          <button class="danger" x-show="tls.enabled" @click="disableHttps()" :disabled="busy.tls">Disable HTTPS</button>
+          <button @click="applyHttps()" :disabled="busy.tls">Enable HTTPS</button>
         </footer>
       </article>
     </section>
@@ -886,12 +888,12 @@
         <span>CPU</span><span class="resource-value" :style="resourceColorStyle(systemMetrics.cpu)" x-text="metricPercent(systemMetrics.cpu)"></span>
       </div>
       <a class="version-badge" href="https://github.com/farzadqavidel/multi-location" target="_blank" rel="noopener">
-        <!-- GitHub mark (خاموشicial octocat path, simplified) -->
+        <!-- GitHub mark (official octocat path, simplified) -->
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
         <span>v1.2.2</span>
       </a>
       <button type="button" class="panel-update-btn" data-update-trigger
-              aria-controls="update-notification" aria-expanded="false">بررسی به‌روزرسانی</button>
+              aria-controls="update-notification" aria-expanded="false">Check for Updates</button>
     </div>
     <!-- Keep fixed overlays outside the controls' backdrop filter so they use the viewport. -->
     <div data-panel-updates></div>
@@ -900,7 +902,7 @@
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
   <script src="/static/updates.js?v=2"></script>
   <script>
-    function appداشبورد() {
+    function appDashboard() {
       return {
         // Side-menu selection: which section card the content column shows.
         section: "dashboard",
@@ -921,52 +923,52 @@
         ],
         metricsTimer: null,
         get dashboardStats() {
-          cst فعال = this.countries.filter(country => country.فعال);
-          cst لینک‌شده = فعال.filter(country => country.inbound_id != null);
+          const enabled = this.countries.filter(country => country.enabled);
+          const linked = enabled.filter(country => country.inbound_id != null);
           return {
             total: this.countries.length,
-            فعال: فعال.length,
-            active: فعال.filter(country => country.unit_active).length,
-            لینک‌شده: لینک‌شده.length,
-            سالم: لینک‌شده.filter(country => country.سالم).length,
-            attention: this.attentionکشورها.length,
+            enabled: enabled.length,
+            active: enabled.filter(country => country.unit_active).length,
+            linked: linked.length,
+            healthy: linked.filter(country => country.healthy).length,
+            attention: this.attentionCountries.length,
           };
         },
         get panelStatus() {
           if (!this.countriesLoaded || this.countryStatusError) {
-            return {te: "checking", label: "Status unavailable", message: "Tunnel status is being checked or unavailable."};
+            return {tone: "checking", label: "Status unavailable", message: "Tunnel status is being checked or unavailable."};
           }
-          cst فعال = this.countries.filter(country => country.فعال);
-          if (!فعال.length) {
-            return {te: "warning", label: "No tunnels فعال", message: "No country tunnels are فعال."};
+          const enabled = this.countries.filter(country => country.enabled);
+          if (!enabled.length) {
+            return {tone: "warning", label: "No tunnels enabled", message: "No country tunnels are enabled."};
           }
-          cst active = فعال.filter(country => country.unit_active).length;
+          const active = enabled.filter(country => country.unit_active).length;
           if (!active) {
-            return {te: "stopped", label: "Tunnels stopped", message: "All فعال country tunnels are stopped."};
+            return {tone: "stopped", label: "Tunnels stopped", message: "All enabled country tunnels are stopped."};
           }
-          cst ready = فعال.filter(country => country.unit_active && country.assigned &&
-            country.inbound_id != null && country.سالم).length;
-          if (ready === فعال.length) {
-            return {te: "running", label: "Running normally", message: "All فعال country routes are سالم."};
+          const ready = enabled.filter(country => country.unit_active && country.assigned &&
+            country.inbound_id != null && country.healthy).length;
+          if (ready === enabled.length) {
+            return {tone: "running", label: "Running normally", message: "All enabled country routes are healthy."};
           }
-          return {te: "warning", label: "نیاز به توجه", message: "Some فعال country routes need attention."};
+          return {tone: "warning", label: "Needs attention", message: "Some enabled country routes need attention."};
         },
-        get attentionکشورها() {
-          return this.countries.filter(country => country.فعال).map(country => {
-            cst issues = [];
+        get attentionCountries() {
+          return this.countries.filter(country => country.enabled).map(country => {
+            const issues = [];
             if (!country.unit_active) issues.push("Tunnel unit inactive");
-            if (!country.assigned) issues.push("پورتs not assigned");
-            if (country.inbound_id == null) issues.push("No لینک‌شده inbound");
-            else if (!country.سالم) issues.push("inbound unسالم");
+            if (!country.assigned) issues.push("Ports not assigned");
+            if (country.inbound_id == null) issues.push("No linked inbound");
+            else if (!country.healthy) issues.push("Inbound unhealthy");
             return {...country, issues};
           }).filter(country => country.issues.length > 0);
         },
         busy: { countries: false, ports: false, reapply: false, backup: false,
-                rotate: false, port: false, recle: false, ping: "", tls: false,
+                rotate: false, port: false, reclone: false, ping: "", tls: false,
                 user: false },
         // Phase 28 (item 3): per-country ping state.
-        //   cooldown[code] — secds remaining before تست پین unlocks. Set to
-        //     10 when a country is فعال, so the operator has to wait for the
+        //   cooldown[code] — seconds remaining before Ping test unlocks. Set to
+        //     10 when a country is enabled, so the operator has to wait for the
         //     tunnel to come up instead of pinging a half-started Psiphon.
         //   pingResult[code] — last {ok, latency_ms, detail} for that country.
         //   _timers[code] — the live setInterval handle, cleared on 0 / reload
@@ -976,57 +978,57 @@
         _timers: {},
         // Hotfix #10 (Bug #3): the ports object now also carries the enable-
         // with-ports modal state. enable_* fields are populated by
-        // toggleفعال() when the operator tries to enable a no-
-        // پورتAssignment country.
+        // toggleEnabled() when the operator tries to enable a no-
+        // PortAssignment country.
         // Phase 25 (Feature A): enable_inbounds carries the 3x-ui inbounds
         // fetched lazily when the modal opens; enable_inbound_id is the
-        // template picked to cle on enable.
+        // template picked to clone on enable.
         ports: {
           open: false, code: "", socks: 0, public: 0,
           enable_open: false, enable_code: "", enable_socks: 0,
           enable_public: 0, enable_country: null,
           enable_inbound_id: 0, enable_inbounds: [],
         },
-        // Phase 25 (Feature D): state for the "ویرایش inbound" modal —
-        // populated by openEditinbound() with the full list of available
+        // Phase 25 (Feature D): state for the "Edit inbound" modal —
+        // populated by openEditInbound() with the full list of available
         // inbounds. ``inbound_id`` is the operator's picked new template.
-        recle: { open: false, code: "", inbound_id: 0, inbounds: [] },
+        reclone: { open: false, code: "", inbound_id: 0, inbounds: [] },
         logs:  { open: false, code: "", lines: [], lines: 200, linesInput: 200 },
         reapply: { result: null },
         restore: { result: null },
-        // Credentials cards. rotate.cfirm is the secd entry of the new
+        // Credentials cards. rotate.confirm is the second entry of the new
         // password (client-side match check; the server enforces >=8 chars).
         // Each password field has its own reveal flag for the eye toggle.
-        rotate: { current: "", next: "", cfirm: "",
-                  revealCurrent: false, revealNext: false, revealCfirm: false },
+        rotate: { current: "", next: "", confirm: "",
+                  revealCurrent: false, revealNext: false, revealConfirm: false },
         username: { current: "", next: "", password: "", reveal: false },
         port:   { new: 0 },
         // HTTPS (TLS) card state. cert/key hold the operator-editable paths —
         // pre-filled by loadHttpsStatus() with the server's current values
         // (falling back to the /root/cert defaults) so an enable is a
         // two-click operation when the certs are where the card expects them.
-        tls:    { cert: "", key: "", فعال: false, active: false, status: "" },
+        tls:    { cert: "", key: "", enabled: false, active: false, status: "" },
         tlsTimer: null,
         // 3x-UI manager (legacy bash.sh option-9 ported to the web panel):
-        // cnection + certificate status, credentials, inbounds, xray template.
+        // connection + certificate status, credentials, inbounds, xray template.
         xui: {
-          status: { cfigured: false, متصل: false, base_url: "", username: "",
+          status: { configured: false, connected: false, base_url: "", username: "",
                    inbound_count: null, detail: "", certificate: null },
-          creds: { base_url: "", username: "", password: "", reveal: false,
-                   cfigured: false, stored: false, password_masked: "" },
+          creds: { base_url: "", api_token: "", reveal: false,
+                   configured: false, stored: false, password_masked: "" },
           inbounds: [],
-          newinbound: "",
+          newInbound: "",
           addResult: null,
           xraySetting: "",
           xrayResult: null,
         },
 
         async init() {
-          // Keep the shared ctroller optial for standale inline-script tests.
+          // Keep the shared controller optional for standalone inline-script tests.
           if (window.PanelUpdates && this.$el) window.PanelUpdates.mount(this, this.$el, [
-            "toggleفعال", "cfirmEnableWithپورتs", "submitEditinbound", "submitپورتs",
+            "toggleEnabled", "confirmEnableWithPorts", "submitEditInbound", "submitPorts",
             "reapplyAll", "uploadRestore", "changeUsername", "rotatePassword",
-            "changePanelپورت", "applyHttps", "disableHttps", "pingCountry",
+            "changePanelPort", "applyHttps", "disableHttps", "pingCountry",
           ]);
           await this.refreshAll();
           await this.refreshSystemMetrics();
@@ -1056,14 +1058,14 @@
 
         resourceColorStyle(metric) {
           if (!metric?.available || !Number.isFinite(Number(metric.percent))) return {"--resource-color": "var(--no-text-2)"};
-          cst hue = Math.round(120 * (1 - this.metricWidth(metric) / 100));
+          const hue = Math.round(120 * (1 - this.metricWidth(metric) / 100));
           return {"--resource-color": `hsl(${hue} 76% 48%)`};
         },
 
         formatBytes(value) {
           let amount = Number(value);
           if (!Number.isFinite(amount) || amount < 0) return "--";
-          cst units = ["B", "KiB", "MiB", "GiB", "TiB"];
+          const units = ["B", "KiB", "MiB", "GiB", "TiB"];
           let unit = 0;
           while (amount >= 1024 && unit < units.length - 1) { amount /= 1024; unit += 1; }
           return `${amount.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
@@ -1077,7 +1079,7 @@
 
         async refreshSystemMetrics() {
           try {
-            cst r = await fetch("/api/dashboard/system-metrics", {cache: "no-store"});
+            const r = await fetch("/api/dashboard/system-metrics", {cache: "no-store"});
             if (r.status === 401) { window.location.href = "/login"; return; }
             if (r.status === 409) { window.location.href = "/wizard"; return; }
             if (!r.ok) throw new Error(`GET /api/dashboard/system-metrics -> ${r.status}`);
@@ -1089,21 +1091,21 @@
 
         // Read the live cookie, not a token cached by this tab. Force a
         // network refresh after a CSRF rejection, even if a cookie exists.
-        async _csrfHeaders(forceتازه‌سازی = false) {
-          cst readCookie = () => {
-            cst entry = document.cookie.split(";").map(row => row.trim())
+        async _csrfHeaders(forceRefresh = false) {
+          const readCookie = () => {
+            const entry = document.cookie.split(";").map(row => row.trim())
               .find(row => row.startsWith("psiphon3xui_csrf="));
             return entry ? entry.slice("psiphon3xui_csrf=".length) : "";
           };
-          let token = forceتازه‌سازی ? "" : readCookie();
+          let token = forceRefresh ? "" : readCookie();
           if (!token) {
-            cst r = await fetch("/auth/csrf", { credentials: "same-origin", cache: "no-store" });
+            const r = await fetch("/auth/csrf", { credentials: "same-origin", cache: "no-store" });
             if (r.status === 401) {
               window.location.href = "/login";
               throw new Error("session expired — sign in again");
             }
             if (!r.ok) throw new Error(`could not refresh CSRF token (HTTP ${r.status})`);
-            cst body = await r.json();
+            const body = await r.json();
             // Another request may have updated the jar while JSON was read.
             token = readCookie() || body.token;
           }
@@ -1112,21 +1114,21 @@
         },
 
         // Retry only the middleware's CSRF rejection (before any endpoint
-        // side effects), once. Preserve all other failures and respse bodies.
-        async _mutatingFetch(url, optis) {
-          cst r = await fetch(url, optis);
-          cst method = (optis?.method || "GET").toUpperCase();
+        // side effects), once. Preserve all other failures and response bodies.
+        async _mutatingFetch(url, options) {
+          const r = await fetch(url, options);
+          const method = (options?.method || "GET").toUpperCase();
           if (r.status !== 403 || !["POST", "PUT", "PATCH", "DELETE"].includes(method)) return r;
           let error;
-          try { error = await r.cle().json(); } catch (_) { return r; }
+          try { error = await r.clone().json(); } catch (_) { return r; }
           if (error?.detail !== "CSRF token missing or invalid.") return r;
-          cst csrf = await this._csrfHeaders(true);
-          cst headers = new Headers(optis.headers);
+          const csrf = await this._csrfHeaders(true);
+          const headers = new Headers(options.headers);
           headers.set("X-CSRF-Token", csrf["X-CSRF-Token"]);
-          return fetch(url, { ...optis, headers });
+          return fetch(url, { ...options, headers });
         },
 
-        // Read a fetch Respse as JSON, tolerating non-JSON bodies. The
+        // Read a fetch Response as JSON, tolerating non-JSON bodies. The
         // backend's structured failures are always {"detail": ...} (400/403/
         // 502), but an UNHANDLED server exception is Starlette's plain-text
         // "Internal Server Error" — and a bare `r.json()` on that throws
@@ -1134,7 +1136,7 @@
         // "network error: Unexpected token 'I', "Internal S" ...". Parse
         // defensively and surface the status either way.
         async _readBody(r) {
-          cst text = await r.text();
+          const text = await r.text();
           try {
             return JSON.parse(text);
           } catch (e) {
@@ -1145,7 +1147,7 @@
         async refreshAll() {
           this.busy.countries = true;
           try {
-            cst r = await fetch("/api/dashboard/countries");
+            const r = await fetch("/api/dashboard/countries");
             if (r.status === 401) { window.location.href = "/login"; return; }
             // 409 == wizard not completed yet. The dashboard surface is
             // post-wizard only (see panel.dashboard.router).
@@ -1153,7 +1155,7 @@
             // SPA so they can finish the first-run setup.
             if (r.status === 409) { window.location.href = "/wizard"; return; }
             if (!r.ok) throw new Error(`GET /api/dashboard/countries → ${r.status}`);
-            cst body = await r.json();
+            const body = await r.json();
             // Strict alphabetical order by country name (locale-aware, so
             // accented names like Côte d'Ivoire sort sensibly).
             this.countries = (body.countries || []).slice().sort(
@@ -1169,30 +1171,30 @@
         },
 
         // Hotfix #10 (Bug #3): if the operator is ENABLING a country that
-        // has no پورتAssignment yet (socks_port === null), the backend's
+        // has no PortAssignment yet (socks_port === null), the backend's
         // PATCH would 409. Open the inline port-prompt modal so the operator
-        // enters socks_port + public_port, then we PATCH {فعال:true,
+        // enters socks_port + public_port, then we PATCH {enabled:true,
         // socks_port, public_port} together and the backend runs
-        // apply_country inline to write the cfig + start the unit.
+        // apply_country inline to write the config + start the unit.
         // Phase 25 (Feature A): fetch the available 3x-ui inbounds once for
         // the enable-with-inbound modal. Errors are silently swallowed — the
         // modal shows a "fetching…" hint if the list is empty, which the
-        // operator can dismiss to bail out without cling.
-        async _fetchinbounds() {
+        // operator can dismiss to bail out without cloning.
+        async _fetchInbounds() {
           try {
-            cst r = await fetch("/api/wizard/inbounds");
+            const r = await fetch("/api/wizard/inbounds");
             if (!r.ok) return [];
-            cst body = await r.json();
+            const body = await r.json();
             return body.inbounds || [];
           } catch (e) {
             return [];
           }
         },
 
-        async toggleفعال(c, newValue) {
+        async toggleEnabled(c, newValue) {
           if (newValue && c.socks_port == null) {
             // Open the port-prompt modal; remember the pending toggle so
-            // cfirmEnableWithپورتs() can complete it once the operator
+            // confirmEnableWithPorts() can complete it once the operator
             // submits the ports form.
             this.ports = {
               open: false,
@@ -1207,28 +1209,28 @@
               socks: 0,
               public: 0,
             };
-            this.notify(`${c.code} has no ports yet — enter SOCKS + عمومی ports to enable`);
+            this.notify(`${c.code} has no ports yet — enter SOCKS + Public ports to enable`);
             // Lazy-fetch the available inbounds to populate the picker.
-            this.ports.enable_inbounds = await this._fetchinbounds();
+            this.ports.enable_inbounds = await this._fetchInbounds();
             return;
           }
           try {
-            cst r = await this._mutatingFetch(`/api/dashboard/countries/${c.code}`, {
+            const r = await this._mutatingFetch(`/api/dashboard/countries/${c.code}`, {
               method: "PATCH",
-              headers: {...(await this._csrfHeaders()), "Ctent-Type": "application/json"},
-              body: JSON.stringify({فعال: newValue}),
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
+              body: JSON.stringify({enabled: newValue}),
             });
             if (r.ok) {
-              cst updated = await r.json();
+              const updated = await r.json();
               this.countries = this.countries.map(x => x.code === c.code ? updated : x);
-              this.notify(`${c.code} ${newValue ? "فعال" : "disabled"}`);
+              this.notify(`${c.code} ${newValue ? "enabled" : "disabled"}`);
               // Phase 28 (item 3): starting a tunnel is not instant, so hold
-              // تست پین for 10 s after an enable. Disabling clears the timer
+              // Ping test for 10 s after an enable. Disabling clears the timer
               // and the stale result instead of leaving them on screen.
               if (newValue) this.startCooldown(c.code);
               else this.clearCooldown(c.code);
             } else {
-              cst detail = (await r.json()).detail || r.status;
+              const detail = (await r.json()).detail || r.status;
               this.notify(`failed to toggle ${c.code}: ${detail}`, "err");
               await this.refreshAll();
             }
@@ -1238,10 +1240,10 @@
         },
 
         // ---- Phase 28 (item 3): per-country ping test -------------------
-        // Hold the button for `secs` secds after an enable. Any in-flight
+        // Hold the button for `secs` seconds after an enable. Any in-flight
         // timer for this country is cleared first, so a rapid disable/enable
         // cannot leave two intervals decrementing the same counter.
-        // Hold the button for `secs` secds after an enable (default 10). Any
+        // Hold the button for `secs` seconds after an enable (default 10). Any
         // in-flight timer for this country is cleared first, so a rapid
         // disable/enable cannot leave two intervals decrementing the same
         // counter.
@@ -1249,7 +1251,7 @@
           this.clearCooldown(code);
           this.cooldown[code] = secs;
           this._timers[code] = setInterval(() => {
-            cst left = (this.cooldown[code] ?? 0) - 1;
+            const left = (this.cooldown[code] ?? 0) - 1;
             this.cooldown[code] = left > 0 ? left : 0;
             if (left <= 0) {
               clearInterval(this._timers[code]);
@@ -1271,23 +1273,23 @@
         // CONNECT through that country's SOCKS port, so a success means that
         // country is genuinely egressing — not merely that the port is open.
         async pingCountry(c) {
-          if (!c.فعال || (this.cooldown[c.code] ?? 0) > 0) return;
+          if (!c.enabled || (this.cooldown[c.code] ?? 0) > 0) return;
           this.busy.ping = c.code;
           try {
-            cst r = await this._mutatingFetch(`/api/dashboard/countries/${c.code}/_ping`, {
+            const r = await this._mutatingFetch(`/api/dashboard/countries/${c.code}/_ping`, {
               method: "POST",
               headers: await this._csrfHeaders(),
             });
-            cst body = await r.json();
+            const body = await r.json();
             if (!r.ok) {
               this.notify(`ping ${c.code} failed: ${body.detail || r.status}`, "err");
               return;
             }
             this.pingResult[c.code] = body;
             if (body.ok) {
-              this.notify(`${c.code} متصل — ${body.latency_ms} ms via ${body.target}`);
+              this.notify(`${c.code} connected — ${body.latency_ms} ms via ${body.target}`);
             } else {
-              this.notify(`${c.code} not متصل: ${body.detail}`, "err");
+              this.notify(`${c.code} not connected: ${body.detail}`, "err");
             }
           } catch (e) {
             this.notify(`network error: ${e.message}`, "err");
@@ -1296,7 +1298,7 @@
           }
         },
 
-        openپورتs(c) {
+        openPorts(c) {
           // Replace the WHOLE ports object but keep the enable_* keys present
           // (and enable_inbounds a real array) — the inline enable editor's
           // x-show="!ports.enable_inbounds.length" evaluates in every country
@@ -1307,16 +1309,16 @@
                          enable_public: 0, enable_country: null,
                          enable_inbound_id: 0, enable_inbounds: [] };
         },
-        closeپورتs() { this.ports.open = false; },
+        closePorts() { this.ports.open = false; },
 
         // Hotfix #10 (Bug #3): cancel/dismiss the inline enable-with-ports
         // modal. Resets the checkbox the operator just ticked so the row
         // reflects reality (disabled) and aborts the pending toggle.
-        cancelEnableWithپورتs() {
+        cancelEnableWithPorts() {
           this.ports.enable_open = false;
           // Reset the checkbox back to unchecked since the operator bailed.
           if (this.ports.enable_country) {
-            this.ports.enable_country.فعال = false;
+            this.ports.enable_country.enabled = false;
             this.countries = this.countries.map(x =>
               x.code === this.ports.enable_country.code ? this.ports.enable_country : x
             );
@@ -1328,14 +1330,14 @@
         },
 
         // Hotfix #10 (Bug #3): submit the inline enable-with-ports form.
-        // PATCHes {فعال:true, socks_port, public_port} in one shot; the
-        // backend handler runs apply_country inline (write_cfig + start_unit
-        // + create پورتAssignment row) on the server side.
-        async cfirmEnableWithپورتs() {
+        // PATCHes {enabled:true, socks_port, public_port} in one shot; the
+        // backend handler runs apply_country inline (write_config + start_unit
+        // + create PortAssignment row) on the server side.
+        async confirmEnableWithPorts() {
           this.busy.ports = true;
-          cst code = this.ports.enable_code;
-          cst payload = {
-            فعال: true,
+          const code = this.ports.enable_code;
+          const payload = {
+            enabled: true,
             // Server treats 0 / null as "use smart recommendation".
             socks_port: this.ports.enable_socks || null,
             public_port: this.ports.enable_public || null,
@@ -1345,30 +1347,30 @@
             payload.inbound_id = this.ports.enable_inbound_id;
           }
           try {
-            cst r = await this._mutatingFetch(`/api/dashboard/countries/${code}`, {
+            const r = await this._mutatingFetch(`/api/dashboard/countries/${code}`, {
               method: "PATCH",
-              headers: {...(await this._csrfHeaders()), "Ctent-Type": "application/json"},
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
               body: JSON.stringify(payload),
             });
-            cst body = await r.json();
+            const body = await r.json();
             if (!r.ok) {
               this.notify(`failed to enable ${code}: ${body.detail || r.status}`, "err");
               return;
             }
             this.countries = this.countries.map(x => x.code === code ? body : x);
-            // Phase 28 (item 3): this is the secd enable path (enable-with-
-            // ports), so it needs the same 10 s تست پین hold as toggleفعال.
+            // Phase 28 (item 3): this is the second enable path (enable-with-
+            // ports), so it needs the same 10 s Ping test hold as toggleEnabled.
             this.startCooldown(code);
-            // Phase 25 (Feature C): surface apply_result + cle_result in
+            // Phase 25 (Feature C): surface apply_result + clone_result in
             // the toast so the operator sees the full outcome inline.
-            let msg = `فعال ${code} — socks=${body.socks_port}, public=${body.public_port}`;
+            let msg = `enabled ${code} — socks=${body.socks_port}, public=${body.public_port}`;
             if (body.apply_result && body.apply_result.status) {
               msg += ` • apply=${body.apply_result.status}`;
             }
-            if (body.cle_result && body.cle_result.inbound_id) {
-              msg += ` • inbound=#${body.cle_result.inbound_id}`;
-            } else if (body.cle_result && !body.cle_result.success) {
-              msg += ` • cle failed: ${body.cle_result.error}`;
+            if (body.clone_result && body.clone_result.inbound_id) {
+              msg += ` • inbound=#${body.clone_result.inbound_id}`;
+            } else if (body.clone_result && !body.clone_result.success) {
+              msg += ` • clone failed: ${body.clone_result.error}`;
             }
             this.notify(msg);
           } catch (e) {
@@ -1383,77 +1385,77 @@
           }
         },
 
-        // Phase 25 (Feature D): open the "ویرایش inbound" modal for `c` —
+        // Phase 25 (Feature D): open the "Edit inbound" modal for `c` —
         // fetches the available inbounds on demand and pre-selects the
         // CURRENT inbound (if any) so the operator sees what they're
         // about to replace.
-        async openEditinbound(c) {
-          this.recle = { open: true, code: c.code,
+        async openEditInbound(c) {
+          this.reclone = { open: true, code: c.code,
                            inbound_id: 0, inbounds: [] };
           this.notify(`Fetching 3x-ui inbounds for ${c.code}…`, "ok");
-          cst list = await this._fetchinbounds();
-          this.recle.inbounds = list;
-          // Pre-select the currently-cled inbound if we can see it.
+          const list = await this._fetchInbounds();
+          this.reclone.inbounds = list;
+          // Pre-select the currently-cloned inbound if we can see it.
           if (c.inbound_id) {
-            this.recle.inbound_id = c.inbound_id;
+            this.reclone.inbound_id = c.inbound_id;
           }
         },
-        closeEditinbound() {
-          this.recle = { open: false, code: "", inbound_id: 0, inbounds: [] };
+        closeEditInbound() {
+          this.reclone = { open: false, code: "", inbound_id: 0, inbounds: [] };
         },
 
-        async submitEditinbound() {
-          if (!this.recle.inbound_id || this.recle.inbound_id === 0) return;
-          this.busy.recle = true;
-          cst code = this.recle.code;
+        async submitEditInbound() {
+          if (!this.reclone.inbound_id || this.reclone.inbound_id === 0) return;
+          this.busy.reclone = true;
+          const code = this.reclone.code;
           try {
-            cst r = await this._mutatingFetch(`/api/dashboard/countries/${code}/_recle`, {
+            const r = await this._mutatingFetch(`/api/dashboard/countries/${code}/_reclone`, {
               method: "POST",
-              headers: {...(await this._csrfHeaders()), "Ctent-Type": "application/json"},
-              body: JSON.stringify({inbound_id: this.recle.inbound_id}),
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
+              body: JSON.stringify({inbound_id: this.reclone.inbound_id}),
             });
-            cst body = await r.json();
+            const body = await r.json();
             if (!r.ok) {
-              this.notify(`re-cle failed: ${body.detail || r.status}`, "err");
+              this.notify(`re-clone failed: ${body.detail || r.status}`, "err");
               return;
             }
             this.countries = this.countries.map(x => x.code === code ? body : x);
-            let msg = `re-cled ${code} → inbound #${this.recle.inbound_id}`;
-            if (body.cle_result && body.cle_result.inbound_id) {
-              msg = `re-cled ${code} → new inbound #${body.cle_result.inbound_id}`;
+            let msg = `re-cloned ${code} → inbound #${this.reclone.inbound_id}`;
+            if (body.clone_result && body.clone_result.inbound_id) {
+              msg = `re-cloned ${code} → new inbound #${body.clone_result.inbound_id}`;
             }
             if (body.apply_result && body.apply_result.status) {
               msg += ` • apply=${body.apply_result.status}`;
             }
-            if (body.cle_result && !body.cle_result.success) {
-              msg += ` • cle failed: ${body.cle_result.error}`;
+            if (body.clone_result && !body.clone_result.success) {
+              msg += ` • clone failed: ${body.clone_result.error}`;
             }
-            this.notify(msg, body.cle_result && !body.cle_result.success ? "err" : "ok");
-            this.closeEditinbound();
+            this.notify(msg, body.clone_result && !body.clone_result.success ? "err" : "ok");
+            this.closeEditInbound();
             await this.refreshAll();
           } catch (e) {
             this.notify(`network error: ${e.message}`, "err");
           } finally {
-            this.busy.recle = false;
+            this.busy.reclone = false;
           }
         },
 
-        async submitپورتs() {
+        async submitPorts() {
           this.busy.ports = true;
           try {
-            cst r = await this._mutatingFetch(`/api/dashboard/countries/${this.ports.code}/_ports`, {
+            const r = await this._mutatingFetch(`/api/dashboard/countries/${this.ports.code}/_ports`, {
               method: "POST",
-              headers: {...(await this._csrfHeaders()), "Ctent-Type": "application/json"},
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
               body: JSON.stringify({socks_port: this.ports.socks, public_port: this.ports.public}),
             });
-            cst body = r.ok ? await r.json() : await r.json();
+            const body = r.ok ? await r.json() : await r.json();
             if (!r.ok) {
               this.notify(`re-apply failed: ${body.detail || r.status}`, "err");
               return;
             }
             this.notify(`re-applied ${this.ports.code} — restarted=${body.restarted_unit}, ` +
-                        `recled=${body.recled_inbound}`);
-            this.closeپورتs();
+                        `recloned=${body.recloned_inbound}`);
+            this.closePorts();
             await this.refreshAll();
           } catch (e) {
             this.notify(`network error: ${e.message}`, "err");
@@ -1468,20 +1470,20 @@
         editorOpenFor(code) {
           return (this.ports.open && this.ports.code === code) ||
                  (this.ports.enable_open && this.ports.enable_code === code) ||
-                 (this.recle.open && this.recle.code === code) ||
+                 (this.reclone.open && this.reclone.code === code) ||
                  (this.logs.open && this.logs.code === code);
         },
 
-        viewلاگ‌ها(c) {
+        viewLogs(c) {
           this.logs = { open: true, code: c.code, linesInput: 200, lines: [] };
-          this.loadلاگ‌ها(c.code, 200);
+          this.loadLogs(c.code, 200);
         },
-        closeلاگ‌ها() { this.logs.open = false; },
+        closeLogs() { this.logs.open = false; },
 
-        async loadلاگ‌ها(code, lines) {
+        async loadLogs(code, lines) {
           try {
-            cst r = await fetch(`/api/dashboard/tunnels/${code}/logs?lines=${lines}`);
-            cst body = await r.json();
+            const r = await fetch(`/api/dashboard/tunnels/${code}/logs?lines=${lines}`);
+            const body = await r.json();
             if (!r.ok) {
               this.notify(`logs failed: ${body.detail || r.status}`, "err");
               return;
@@ -1495,13 +1497,13 @@
         async reapplyAll() {
           this.busy.reapply = true;
           try {
-            cst r = await this._mutatingFetch("/api/dashboard/reapply", {
+            const r = await this._mutatingFetch("/api/dashboard/reapply", {
               method: "POST",
               headers: await this._csrfHeaders(),
             });
             this.reapply.result = r.ok ? await r.json() : {error: r.status};
-            if (r.ok) this.notify(`re-apply de — applied=${this.reapply.result.applied.length}, ` +
-                                  `failed=${this.reapply.result.failed.length}, recled=${this.reapply.result.recled.length}`);
+            if (r.ok) this.notify(`re-apply done — applied=${this.reapply.result.applied.length}, ` +
+                                  `failed=${this.reapply.result.failed.length}, recloned=${this.reapply.result.recloned.length}`);
           } catch (e) {
             this.notify(`network error: ${e.message}`, "err");
           } finally {
@@ -1515,17 +1517,17 @@
             // Hotfix #10 (Bug #2): added method:"POST" + CSRF headers.
             // The router declares @router.post("/backup") — without an
             // explicit method the browser sends GET → FastAPI 405.
-            cst r = await this._mutatingFetch("/api/dashboard/backup", {
+            const r = await this._mutatingFetch("/api/dashboard/backup", {
               method: "POST",
               headers: await this._csrfHeaders(),
             });
             if (!r.ok) throw new Error(`backup failed: ${r.status}`);
-            cst blob = await r.blob();
-            cst cd = r.headers.get("Ctent-Disposition") || "";
-            cst m = cd.match(/filename="([^"]+)"/);
-            cst filename = m ? m[1] : "psiphon-3x-ui-backup.tar";
-            cst a = document.createElement("a");
-            cst url = URL.createObjectURL(blob);
+            const blob = await r.blob();
+            const cd = r.headers.get("Content-Disposition") || "";
+            const m = cd.match(/filename="([^"]+)"/);
+            const filename = m ? m[1] : "psiphon-3x-ui-backup.tar";
+            const a = document.createElement("a");
+            const url = URL.createObjectURL(blob);
             a.href = url; a.download = filename;
             document.body.appendChild(a); a.click();
             a.remove(); URL.revokeObjectURL(url);
@@ -1538,12 +1540,12 @@
         },
 
         async uploadRestore(ev) {
-          cst file = ev.target.files && ev.target.files[0];
+          const file = ev.target.files && ev.target.files[0];
           if (!file) return;
-          cst fd = new FormData();
+          const fd = new FormData();
           fd.append("file", file);
           try {
-            cst r = await this._mutatingFetch("/api/dashboard/restore", {
+            const r = await this._mutatingFetch("/api/dashboard/restore", {
               method: "POST",
               headers: await this._csrfHeaders(),
               body: fd,
@@ -1551,7 +1553,7 @@
             this.restore.result = await r.json();
             if (r.ok) {
               this.notify(`restored — panel_db=${this.restore.result.restored_panel_db}, ` +
-                          `cfigs=${this.restore.result.restored_cfigs.length}`);
+                          `configs=${this.restore.result.restored_configs.length}`);
               await this.refreshAll();
             } else {
               this.notify(`restore failed: ${this.restore.result.detail || r.status}`, "err");
@@ -1564,18 +1566,18 @@
         // ---- Credentials cards (username + password) -------------------
         _errorMessage(body, status) {
           // Validation records can carry passwords; only messages and known field labels are safe.
-          cst fields = {
-            current_username: "نام کاربری فعلی مدیر",
-            current_password: "رمزعبور فعلی",
+          const fields = {
+            current_username: "Current admin username",
+            current_password: "Current password",
             new_username: "New username",
             new_password: "New password",
           };
-          cst detail = body?.detail;
-          cst messages = (Array.isArray(detail) ? detail : [detail]).map(error => {
+          const detail = body?.detail;
+          const messages = (Array.isArray(detail) ? detail : [detail]).map(error => {
             if (typeof error === "string") return error;
-            cst message = typeof error?.msg === "string" ? error.msg
+            const message = typeof error?.msg === "string" ? error.msg
               : typeof error?.message === "string" ? error.message : "";
-            cst label = Array.isArray(error?.loc) ? fields[error.loc.at(-1)] : "";
+            const label = Array.isArray(error?.loc) ? fields[error.loc.at(-1)] : "";
             return message && typeof label === "string" && label
               ? `${label}: ${message}` : message;
           }).filter(Boolean);
@@ -1599,16 +1601,16 @@
           }
           this.busy.user = true;
           try {
-            cst r = await this._mutatingFetch("/api/dashboard/change-username", {
+            const r = await this._mutatingFetch("/api/dashboard/change-username", {
               method: "POST",
-              headers: {...(await this._csrfHeaders()), "Ctent-Type": "application/json"},
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
               body: JSON.stringify({
                 current_username: this.username.current,
                 current_password: this.username.password,
                 new_username: this.username.next,
               }),
             });
-            cst body = await this._readBody(r);
+            const body = await this._readBody(r);
             if (r.ok) {
               this.username = { current: "", next: "", password: "", reveal: false };
               this.notify(body.changed === false ? "username is unchanged"
@@ -1630,20 +1632,20 @@
             return;
           }
           // Count Unicode code points like the API, not UTF-16 code units.
-          cst length = [...this.rotate.next].length;
+          const length = [...this.rotate.next].length;
           if (length < 8 || length > 128) {
             this.notify("New password must be between 8 and 128 characters.", "err");
             return;
           }
-          if (this.rotate.next !== this.rotate.cfirm) {
+          if (this.rotate.next !== this.rotate.confirm) {
             this.notify("new passwords do not match", "err");
             return;
           }
           this.busy.rotate = true;
           try {
-            cst r = await this._mutatingFetch("/api/dashboard/rotate-password", {
+            const r = await this._mutatingFetch("/api/dashboard/rotate-password", {
               method: "POST",
-              headers: {...(await this._csrfHeaders()), "Ctent-Type": "application/json"},
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
               body: JSON.stringify({
                 current_password: this.rotate.current,
                 new_password: this.rotate.next,
@@ -1651,10 +1653,10 @@
             });
             if (r.ok) {
               this.notify("password rotated");
-              this.rotate = { current: "", next: "", cfirm: "",
-                              revealCurrent: false, revealNext: false, revealCfirm: false };
+              this.rotate = { current: "", next: "", confirm: "",
+                              revealCurrent: false, revealNext: false, revealConfirm: false };
             } else {
-              cst body = await this._readBody(r);
+              const body = await this._readBody(r);
               this.notify(`rotate failed: ${this._errorMessage(body, r.status)}`, "err");
             }
           } catch (e) {
@@ -1664,15 +1666,15 @@
           }
         },
 
-        async changePanelپورت() {
+        async changePanelPort() {
           this.busy.port = true;
           try {
-            cst r = await this._mutatingFetch("/api/dashboard/change-panel-port", {
+            const r = await this._mutatingFetch("/api/dashboard/change-panel-port", {
               method: "POST",
-              headers: {...(await this._csrfHeaders()), "Ctent-Type": "application/json"},
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
               body: JSON.stringify({new_port: this.port.new}),
             });
-            cst body = await r.json();
+            const body = await r.json();
             if (r.ok) {
               this.notify(`panel_port → ${body.new_port}${body.note ? ` — ${body.note}` : ""}`);
             } else {
@@ -1689,24 +1691,24 @@
         // GET reports on-disk files separately from the actually serving pair.
         async loadHttpsStatus(preserveInputs = false) {
           try {
-            cst r = await fetch("/api/dashboard/https-settings");
+            const r = await fetch("/api/dashboard/https-settings");
             if (!r.ok) return;
-            cst b = await this._readBody(r);
+            const b = await this._readBody(r);
             if (!preserveInputs) {
               this.tls.cert = b.cert_path || "";
               this.tls.key = b.key_path || "";
             }
-            this.tls.فعال = !!b.فعال;
+            this.tls.enabled = !!b.enabled;
             this.tls.active = !!b.tls_active;
-            if (!b.فعال) {
+            if (!b.enabled) {
               this.tls.status = "HTTPS is disabled (panel serves plain HTTP).";
               return;
             }
-            cst bits = [];
-            cst expiry = b.active_cert_not_after || b.cert_not_after;
-            cst expired = b.tls_active ? b.active_cert_expired : b.cert_expired;
+            const bits = [];
+            const expiry = b.active_cert_not_after || b.cert_not_after;
+            const expired = b.tls_active ? b.active_cert_expired : b.cert_expired;
             if (expiry) {
-              cst when = expiry.replace("T", " ").slice(0, 16) + " UTC";
+              const when = expiry.replace("T", " ").slice(0, 16) + " UTC";
               bits.push(expired ? `active certificate EXPIRED (${when})` : `active certificate valid until ${when}`);
             }
             if (b.reload_error) {
@@ -1714,22 +1716,22 @@
             } else if (b.renewal_pending) {
               bits.push("changed certificate files detected — validation pending");
             }
-            bits.push(b.auto_reload_فعال
-              ? `automatic renewal checks every ${b.reload_interval_secds} secds`
-              : "automatic renewal mitoring is inactive");
-            this.tls.status = (b.tls_active ? "HTTPS is active — " : "HTTPS is cfigured — ") + bits.join("; ") + ".";
+            bits.push(b.auto_reload_enabled
+              ? `automatic renewal checks every ${b.reload_interval_seconds} seconds`
+              : "automatic renewal monitoring is inactive");
+            this.tls.status = (b.tls_active ? "HTTPS is active — " : "HTTPS is configured — ") + bits.join("; ") + ".";
           } catch (e) { /* card stays blank — non-fatal */ }
         },
 
         async applyHttps() {
           this.busy.tls = true;
           try {
-            cst r = await this._mutatingFetch("/api/dashboard/https-settings", {
+            const r = await this._mutatingFetch("/api/dashboard/https-settings", {
               method: "POST",
-              headers: {...(await this._csrfHeaders()), "Ctent-Type": "application/json"},
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
               body: JSON.stringify({cert_path: this.tls.cert, key_path: this.tls.key}),
             });
-            cst body = await this._readBody(r);
+            const body = await this._readBody(r);
             if (r.ok) {
               this.notify(body.note || "HTTPS settings saved");
               await this.loadHttpsStatus();
@@ -1746,12 +1748,12 @@
         async disableHttps() {
           this.busy.tls = true;
           try {
-            cst r = await this._mutatingFetch("/api/dashboard/https-settings", {
+            const r = await this._mutatingFetch("/api/dashboard/https-settings", {
               method: "POST",
-              headers: {...(await this._csrfHeaders()), "Ctent-Type": "application/json"},
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
               body: JSON.stringify({cert_path: "", key_path: ""}),
             });
-            cst body = await this._readBody(r);
+            const body = await this._readBody(r);
             if (r.ok) {
               this.notify(body.note || "HTTPS disabled");
               await this.loadHttpsStatus();
@@ -1769,12 +1771,12 @@
         async checkXuiStatus() {
           this.busy.xui = true;
           try {
-            cst r = await fetch("/api/dashboard/xui/status", {cache: "no-store"});
+            const r = await fetch("/api/dashboard/xui/status", {cache: "no-store"});
             if (r.status === 401) { window.location.href = "/login"; return; }
             if (r.status === 409) { window.location.href = "/wizard"; return; }
             if (!r.ok) throw new Error(`GET /api/dashboard/xui/status -> ${r.status}`);
             this.xui.status = await r.json();
-            if (this.xui.status.cfigured && !this.xui.creds.stored) {
+            if (this.xui.status.configured && !this.xui.creds.stored) {
               await this.loadXuiCredentials();
             }
           } catch (e) {
@@ -1786,47 +1788,46 @@
 
         async loadXuiCredentials() {
           try {
-            cst r = await fetch("/api/dashboard/xui/credentials", {cache: "no-store"});
+            const r = await fetch("/api/dashboard/xui/credentials", {cache: "no-store"});
             if (!r.ok) return;
-            cst b = await r.json();
+            const b = await r.json();
             this.xui.creds = {
               base_url: b.base_url || "",
               username: b.username || "",
               password: "",
               reveal: false,
-              cfigured: !!b.cfigured,
-              stored: !!b.cfigured,
+              configured: !!b.configured,
+              stored: !!b.configured,
               password_masked: b.password_masked || "",
             };
-            if (b.cfigured) this.checkXuiStatus();
+            if (b.configured) this.checkXuiStatus();
           } catch (_) { /* card stays blank — non-fatal */ }
         },
 
         async saveXuiCredentials() {
           if (this.busy.xui) return;
-          if (!this.xui.creds.base_url || !this.xui.creds.username || !this.xui.creds.password) {
-            this.notify("Enter the panel URL, username and password.", "err");
+          if (!this.xui.creds.base_url || !this.xui.creds.api_token) {
+            this.notify("Enter the panel URL and API token.", "err");
             return;
           }
           this.busy.xui = true;
           try {
-            cst r = await this._mutatingFetch("/api/dashboard/xui/credentials", {
+            const r = await this._mutatingFetch("/api/dashboard/xui/credentials", {
               method: "POST",
-              headers: {...(await this._csrfHeaders()), "Ctent-Type": "application/json"},
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
               body: JSON.stringify({
                 base_url: this.xui.creds.base_url,
-                username: this.xui.creds.username,
-                password: this.xui.creds.password,
+                api_token: this.xui.creds.api_token,
               }),
             });
-            cst body = await this._readBody(r);
+            const body = await this._readBody(r);
             if (r.ok) {
-              this.notify(body.note || "اطلاعات اعتبار 3x-ui saved");
-              this.xui.creds.password = "";
+              this.notify(body.note || "3x-ui credentials saved");
+              this.xui.creds.api_token = "";
               this.xui.creds.reveal = false;
               await this.loadXuiCredentials();
               await this.checkXuiStatus();
-              await this.loadXuiinbounds();
+              await this.loadXuiInbounds();
             } else {
               this.notify(`save credentials failed: ${body.detail || r.status}`, "err");
             }
@@ -1841,16 +1842,16 @@
           if (this.busy.xui) return;
           this.busy.xui = true;
           try {
-            cst r = await this._mutatingFetch("/api/dashboard/xui/credentials", {
+            const r = await this._mutatingFetch("/api/dashboard/xui/credentials", {
               method: "DELETE",
               headers: await this._csrfHeaders(),
             });
-            cst body = await this._readBody(r);
+            const body = await this._readBody(r);
             if (r.ok) {
-              this.notify(body.note || "اطلاعات اعتبار 3x-ui deleted");
-              this.xui.creds = { base_url: "", username: "", password: "", reveal: false,
-                                cfigured: false, stored: false, password_masked: "" };
-              this.xui.status = { cfigured: false, متصل: false, base_url: "",
+              this.notify(body.note || "3x-ui credentials deleted");
+              this.xui.creds = { base_url: "", api_token: "", reveal: false,
+                                configured: false, stored: false, password_masked: "" };
+              this.xui.status = { configured: false, connected: false, base_url: "",
                                   username: "", inbound_count: null, detail: "", certificate: null };
               this.xui.inbounds = [];
             } else {
@@ -1863,25 +1864,25 @@
           }
         },
 
-        async loadXuiinbounds() {
+        async loadXuiInbounds() {
           try {
-            cst r = await fetch("/api/dashboard/xui/inbounds", {cache: "no-store"});
+            const r = await fetch("/api/dashboard/xui/inbounds", {cache: "no-store"});
             if (!r.ok) {
-              if (r.status === 409) this.notify("set اطلاعات اعتبار 3x-ui first", "err");
+              if (r.status === 409) this.notify("set 3x-ui credentials first", "err");
               return;
             }
-            cst b = await r.json();
+            const b = await r.json();
             this.xui.inbounds = b.inbounds || [];
           } catch (e) {
             this.notify(`inbounds failed: ${e.message}`, "err");
           }
         },
 
-        async addXuiinbound() {
+        async addXuiInbound() {
           if (this.busy.xui) return;
           let payload;
           try {
-            payload = JSON.parse(this.xui.newinbound);
+            payload = JSON.parse(this.xui.newInbound);
           } catch (_) {
             this.notify("inbound JSON is not valid — fix the syntax", "err");
             return;
@@ -1892,17 +1893,17 @@
           }
           this.busy.xui = true;
           try {
-            cst r = await this._mutatingFetch("/api/dashboard/xui/inbounds", {
+            const r = await this._mutatingFetch("/api/dashboard/xui/inbounds", {
               method: "POST",
-              headers: {...(await this._csrfHeaders()), "Ctent-Type": "application/json"},
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
               body: JSON.stringify({inbound: payload}),
             });
-            cst body = await this._readBody(r);
+            const body = await this._readBody(r);
             if (r.ok) {
               this.xui.addResult = body;
               this.notify(`inbound added to 3x-ui (id ${body.inbound_id ?? "?"})`);
-              this.xui.newinbound = "";
-              await this.loadXuiinbounds();
+              this.xui.newInbound = "";
+              await this.loadXuiInbounds();
               await this.checkXuiStatus();
             } else {
               this.notify(`add inbound failed: ${body.detail || r.status}`, "err");
@@ -1915,20 +1916,20 @@
           }
         },
 
-        async deleteXuiinbound(ib) {
+        async deleteXuiInbound(ib) {
           if (this.busy.xui) return;
           this.busy.xui = true;
           try {
-            cst r = await this._mutatingFetch(`/api/dashboard/xui/inbounds/${ib.id}`, {
+            const r = await this._mutatingFetch(`/api/dashboard/xui/inbounds/${ib.id}`, {
               method: "DELETE",
               headers: await this._csrfHeaders(),
             });
-            cst body = await this._readBody(r);
+            const body = await this._readBody(r);
             if (r.ok) {
-              cst bits = [`deleted inbound #${ib.id}`];
-              if (body.was_managed_cle) bits.push("cle record cleaned up");
+              const bits = [`deleted inbound #${ib.id}`];
+              if (body.was_managed_clone) bits.push("clone record cleaned up");
               this.notify(bits.join(" — "));
-              await this.loadXuiinbounds();
+              await this.loadXuiInbounds();
               await this.checkXuiStatus();
             } else {
               this.notify(`delete inbound failed: ${body.detail || r.status}`, "err");
@@ -1943,12 +1944,12 @@
         async loadXuiXray() {
           this.busy.xui = true;
           try {
-            cst r = await fetch("/api/dashboard/xui/xray", {cache: "no-store"});
+            const r = await fetch("/api/dashboard/xui/xray", {cache: "no-store"});
             if (!r.ok) {
               this.notify(`xray template failed: ${r.status}`, "err");
               return;
             }
-            cst b = await r.json();
+            const b = await r.json();
             this.xui.xraySetting = b.xray_setting || "";
             this.xui.xrayResult = null;
           } catch (e) {
@@ -1973,12 +1974,12 @@
           }
           this.busy.xui = true;
           try {
-            cst r = await this._mutatingFetch("/api/dashboard/xui/xray", {
+            const r = await this._mutatingFetch("/api/dashboard/xui/xray", {
               method: "POST",
-              headers: {...(await this._csrfHeaders()), "Ctent-Type": "application/json"},
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
               body: JSON.stringify({xray_setting: payload}),
             });
-            cst body = await this._readBody(r);
+            const body = await this._readBody(r);
             if (r.ok) {
               this.xui.xrayResult = body;
               this.notify(body.note || "xray template updated");
@@ -1995,24 +1996,24 @@
 
         logout() {
           // FIRE-AND-FORGET logout — Hotfix #6 (Bug #5v3). Mirror of the
-          // wizard.html logout() pattern — see the lg docblock there
-          // for the full ratiale. Operator symptom: "clicking خروج
+          // wizard.html logout() pattern — see the long docblock there
+          // for the full rationale. Operator symptom: "clicking Logout
           // does nothing — URL doesn't change". Root cause: the previous
           // `async logout()` AWAITED `fetch("/auth/logout", {keepalive})`
           // BEFORE calling `window.location.replace()`. If the fetch
           // promise neither resolved nor rejected (a hung XHR via a
           // reverse proxy that ate the 204 without closing the
-          // cnection, OR the operator's browser was serving a
+          // connection, OR the operator's browser was serving a
           // pre-Hotfix-#5 cached dashboard.html whose logout() was the
           // unhardened Hotfix-#3 throw-on-fetchAbort body that Alpine's
           // @click.prevent silently swallowed), the `await` blocked
           // forever and `window.location.replace()` was never reached.
           //
           // Fix: do NOT `await` the fetch. Dispatch it as a keepalive
-          // background request, then IMMEDIATELY navigate synchrously.
+          // background request, then IMMEDIATELY navigate synchronously.
           // `keepalive:true` ensures the request still completes during
-          // the navigation even though we don't wait for its respse.
-          // The synchrous navigation line is the first-and-only
+          // the navigation even though we don't wait for its response.
+          // The synchronous navigation line is the first-and-only
           // statement after the dispatch, so NOTHING in this function
           // can block the URL change the operator expects.
           try {

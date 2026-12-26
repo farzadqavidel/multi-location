@@ -570,14 +570,13 @@ def _get_ports_payload(row: Wizard) -> dict[str, Any]:
 class XuiCredsBody(BaseModel):
     """``POST /api/wizard/xui-creds`` body.
 
-    The user supplies the 3x-ui base URL + login credentials. We attempt login
-    synchronously and cache the credentials encrypted at rest in the singleton
+    The user supplies the 3x-ui base URL + API token. We attempt connection
+    synchronously and cache the API token encrypted at rest in the singleton
     :class:`XuiLink` row.
     """
 
-    base_url: str = Field(..., description="3x-ui base URL (e.g. http://127.0.0.1:2053/)")
-    username: str = Field(..., min_length=1)
-    password: str = Field(..., min_length=1)
+    base_url: str = Field(..., description="3x-ui base URL with port (e.g. http://127.0.0.1:2053/)")
+    api_token: str = Field(..., min_length=1, description="API token created in 3x-ui panel")
 
 
 class CloneTemplateBody(BaseModel):
@@ -641,13 +640,12 @@ async def _async_get_xui_client(db: Session) -> XuiClient | None:
     if link is None:
         return None
     creds = decrypt_creds(link.password_enc) if link.password_enc else None
-    password = creds.get("password") if creds else None
-    if not password:
+    api_token = creds.get("api_token") if creds else None
+    if not api_token:
         return None
     client = XuiClient(
         base_url=link.base_url,
-        username=link.username,
-        password=password,
+        api_token=api_token,
     )
     try:
         await client.login()
@@ -848,8 +846,8 @@ async def submit_xui_detect(
 
 
 # ---------------------------------------------------------------------------
-# POST /xui-creds — accept 3x-ui base URL + credentials, attempt login, cache
-# encrypted creds in the XuiLink singleton, advance the wizard to *template*.
+# POST /xui-creds — accept 3x-ui base URL + API token, attempt connection, cache
+# encrypted token in the XuiLink singleton, advance the wizard to *template*.
 # ---------------------------------------------------------------------------
 @router.post("/xui-creds", status_code=status.HTTP_200_OK)
 async def submit_xui_creds(
@@ -857,24 +855,24 @@ async def submit_xui_creds(
     user: Annotated[dict, Depends(get_current_user)],
     db: Session = Depends(get_db),  # noqa: B008  FastAPI idiom
 ) -> dict:
-    """Store 3x-ui credentials (encrypted) after verifying login works.
+    """Store 3x-ui API token (encrypted) after verifying the connection works.
 
-    On a successful login, persists ``XuiLink(id=1, base_url, username,
-    password_enc)`` where ``password_enc`` is an ``itsdangerous`` signed token.
-    On failure, returns 400 with the underlying 3x-ui error message so the
-    wizard UI can display it.
+    On a successful connection, persists ``XuiLink(id=1, base_url,
+    password_enc)`` where ``password_enc`` is an ``itsdangerous`` signed token
+    holding the API token. On failure, returns 400 with the underlying 3x-ui
+    error message so the wizard UI can display it.
     """
     row = _get_wizard_row(db)
     _require_step(row, WizardStep.XUI_CREDS)
 
     try:
-        client = XuiClient(body.base_url, body.username, body.password)
+        client = XuiClient(body.base_url, body.api_token)
         await client.login()
         await client.aclose()
     except XuiClientError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"3x-ui login failed: {exc}",
+            detail=f"3x-ui connection failed: {exc}",
         ) from exc
     except Exception as exc:  # noqa: BLE001  httpx network errors are varied
         raise HTTPException(
@@ -882,17 +880,16 @@ async def submit_xui_creds(
             detail=f"3x-ui unreachable: {type(exc).__name__}: {exc}",
         ) from exc
 
-    creds_token = encrypt_creds({"password": body.password})
+    creds_token = encrypt_creds({"api_token": body.api_token})
 
     link = db.get(XuiLink, {"id": 1})
     if link is None:
         link = XuiLink(
-            id=1, base_url=body.base_url, username=body.username, password_enc=creds_token
+            id=1, base_url=body.base_url, username="", password_enc=creds_token
         )
         db.add(link)
     else:
         link.base_url = body.base_url
-        link.username = body.username
         link.password_enc = creds_token
     db.commit()
     db.refresh(link)
@@ -900,7 +897,7 @@ async def submit_xui_creds(
     _write_step_data(
         row,
         WizardStep.XUI_CREDS,
-        {"base_url": body.base_url, "username": body.username},
+        {"base_url": body.base_url, "api_token_masked": body.api_token[:4] + "…"},
         db,
     )
     row.current_step = WizardStep.TEMPLATE.value

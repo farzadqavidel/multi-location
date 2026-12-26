@@ -170,25 +170,24 @@ async def _cleanup(db_path: str | None, *, dry_run: bool) -> dict[str, Any]:
         creds = decrypt_creds(link.password_enc)
         if creds is None:
             report["skipped"] = (
-                "could not decrypt the cached 3x-ui password — "
+                "could not decrypt the cached 3x-ui API token — "
                 "PSIPHON3XUI_SESSION_SECRET does not match the one that "
                 "encrypted it. Load the panel's env file before running this "
                 "module (set -a; source /opt/psiphon-3x-ui/panel.env; set +a)."
             )
             return report
 
-        password = creds.get("password")
-        if not password:
-            report["skipped"] = "cached 3x-ui credentials contain no password"
+        api_token = creds.get("api_token")
+        if not api_token:
+            report["skipped"] = "cached 3x-ui credentials contain no API token"
             return report
 
         base_url = link.base_url
-        username = link.username
 
     from .dashboard.xray_routing import outbound_tag_for, strip_binding
     from .dashboard.xui_client import XuiClient
 
-    client = XuiClient(base_url=base_url, username=username, password=password)
+    client = XuiClient(base_url=base_url, api_token=api_token)
     try:
         await client.login()
     except Exception as exc:  # noqa: BLE001  uninstall must not hard-fail

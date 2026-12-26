@@ -4,7 +4,7 @@
 The legacy terminal menu let the operator, from a root shell:
 
 * re-check the 3x-ui API connection **and** the panel's TLS certificate;
-* change the stored 3x-ui URL / API token (here: URL + username + password);
+* change the stored 3x-ui URL / API token (here: URL + API token);
 * delete the saved credentials;
 * add countries to 3x-ui (clone inbounds) / delete managed countries;
 * view managed countries.
@@ -51,20 +51,18 @@ async def _async_get_xui_client(db: Session) -> XuiClient | None:
 
     Mirrors the helper in :mod:`panel.dashboard.router` and
     :mod:`panel.wizard.router`. Returns ``None`` when no credentials are
-    stored or the stored credentials no longer log in (stale password,
-    rotated CSRF key, panel restart).
+    stored or the stored API token no longer authenticates.
     """
     link = db.get(XuiLink, {"id": 1})
     if link is None:
         return None
     creds = decrypt_creds(link.password_enc) if link.password_enc else None
-    password = creds.get("password") if creds else None
-    if not password:
+    api_token = creds.get("api_token") if creds else None
+    if not api_token:
         return None
     client = XuiClient(
         base_url=link.base_url,
-        username=link.username,
-        password=password,
+        api_token=api_token,
     )
     try:
         await client.login()
@@ -187,14 +185,14 @@ async def _cert_check(client: XuiClient) -> dict[str, Any]:
 class XuiCredentialsBody(BaseModel):
     """``POST /api/dashboard/xui/credentials`` body.
 
-    All three fields are supplied together. The login is verified against the
-    3x-ui panel **before** anything is persisted, so a typo never overwrites
-    the working stored credentials.
+    The operator supplies the 3x-ui **base URL + port** and an **API token**
+    they created inside the 3x-ui panel. The connection is verified against
+    the 3x-ui panel **before** anything is persisted, so a typo never
+    overwrites the working stored credentials.
     """
 
-    base_url: str = Field(..., description="3x-ui base URL (e.g. http://127.0.0.1:2053/)")
-    username: str = Field(..., min_length=1)
-    password: str = Field(..., min_length=1)
+    base_url: str = Field(..., description="3x-ui base URL with port (e.g. http://127.0.0.1:2053/)")
+    api_token: str = Field(..., min_length=1, description="API token created in 3x-ui panel")
 
 
 class XuiInboundBody(BaseModel):
@@ -247,7 +245,6 @@ async def xui_status(
             "connected": False,
             "certificate": {"checked": False, "verified": False, "detail": "no credentials stored"},
             "base_url": "",
-            "username": "",
             "detail": "no 3x-ui credentials stored — set them in the 3x-UI section",
         }
 
@@ -258,10 +255,9 @@ async def xui_status(
             return {
                 "configured": True,
                 "connected": False,
-                "certificate": {"checked": False, "verified": False, "detail": "login failed with stored credentials"},
+                "certificate": {"checked": False, "verified": False, "detail": "token failed with stored credentials"},
                 "base_url": link.base_url,
-                "username": link.username,
-                "detail": "could not log in with the stored credentials — update them",
+                "detail": "could not connect with the stored API token — update them",
             }
         inbounds = await client.list_inbounds()
         cert = await _cert_check(client)
@@ -270,7 +266,6 @@ async def xui_status(
             "connected": True,
             "certificate": cert,
             "base_url": link.base_url,
-            "username": link.username,
             "inbound_count": len(inbounds),
             "detail": "3x-ui API connection OK",
         }
@@ -281,7 +276,6 @@ async def xui_status(
             "connected": False,
             "certificate": {"checked": False, "verified": False, "detail": "probe failed"},
             "base_url": link.base_url,
-            "username": link.username,
             "detail": f"connection check failed: {type(exc).__name__}: {exc}",
         }
     finally:
@@ -298,17 +292,16 @@ def get_xui_credentials(
     user: Annotated[dict, Depends(get_current_user)],
     db: Session = Depends(get_db),  # noqa: B008  FastAPI idiom
 ) -> dict[str, Any]:
-    """Return the stored 3x-ui credentials with the password masked."""
+    """Return the stored 3x-ui credentials with the API token masked."""
     link = db.get(XuiLink, {"id": 1})
     if link is None:
-        return {"configured": False, "base_url": "", "username": "", "password_masked": ""}
+        return {"configured": False, "base_url": "", "api_token_masked": ""}
     creds = decrypt_creds(link.password_enc) if link.password_enc else None
-    password = creds.get("password", "") if creds else ""
+    api_token = creds.get("api_token", "") if creds else ""
     return {
         "configured": True,
         "base_url": link.base_url,
-        "username": link.username,
-        "password_masked": _mask_secret(password),
+        "api_token_masked": _mask_secret(api_token),
     }
 
 
@@ -318,20 +311,19 @@ async def set_xui_credentials(
     user: Annotated[dict, Depends(get_current_user)],
     db: Session = Depends(get_db),  # noqa: B008  FastAPI idiom
 ) -> dict[str, Any]:
-    """Verify + store 3x-ui credentials (encrypted at rest).
+    """Verify + store 3x-ui API token credentials (encrypted at rest).
 
-    Verifies the login against the panel **before** persisting, so a bad
-    entry never replaces working credentials. Mirrors the wizard's
-    ``POST /xui-creds`` but is reachable any time from the dashboard.
+    Verifies the token against the panel **before** persisting, so a bad
+    entry never replaces working credentials.
     """
     try:
-        client = XuiClient(body.base_url, body.username, body.password)
+        client = XuiClient(body.base_url, body.api_token)
         await client.login()
         await client.aclose()
     except XuiClientError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"3x-ui login failed: {exc}",
+            detail=f"3x-ui connection failed: {exc}",
         ) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(
@@ -339,16 +331,15 @@ async def set_xui_credentials(
             detail=f"3x-ui unreachable: {type(exc).__name__}: {exc}",
         ) from exc
 
-    creds_token = encrypt_creds({"password": body.password})
+    creds_token = encrypt_creds({"api_token": body.api_token})
     link = db.get(XuiLink, {"id": 1})
     if link is None:
         link = XuiLink(
-            id=1, base_url=body.base_url, username=body.username, password_enc=creds_token
+            id=1, base_url=body.base_url, username="", password_enc=creds_token
         )
         db.add(link)
     else:
         link.base_url = body.base_url
-        link.username = body.username
         link.password_enc = creds_token
     db.commit()
     db.refresh(link)
@@ -356,9 +347,8 @@ async def set_xui_credentials(
     return {
         "configured": True,
         "base_url": link.base_url,
-        "username": link.username,
-        "password_masked": _mask_secret(body.password),
-        "note": "3x-ui credentials updated",
+        "api_token_masked": _mask_secret(body.api_token),
+        "note": "3x-ui API token updated",
     }
 
 

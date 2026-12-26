@@ -78,9 +78,10 @@ class XuiClient:
     def __init__(
         self,
         base_url: str,
-        username: str,
-        password: str,
+        api_token: str = "",
         *,
+        username: str = "",
+        password: str = "",
         client: httpx.AsyncClient | None = None,
         timeout: float = 15.0,
     ) -> None:
@@ -149,6 +150,7 @@ class XuiClient:
                 "base_url must include a host: 'http(s)://host:port/...'",
             )
         self.base_url = b + "/"
+        self.api_token = api_token
         self.username = username
         self.password = password
 
@@ -178,8 +180,8 @@ class XuiClient:
     # ------------------------------------------------------------------
     def _headers(self, extra: dict | None = None) -> dict:
         headers: dict[str, str] = {"Referer": self.base_url}
-        if self._csrf:
-            headers["X-CSRF-Token"] = self._csrf
+        if self.api_token:
+            headers["X-Token"] = self.api_token
         if extra:
             headers.update(extra)
         return headers
@@ -199,24 +201,15 @@ class XuiClient:
     # auth
     # ------------------------------------------------------------------
     async def login(self) -> None:
-        """Authenticate and cache the CSRF token + cookie session."""
-        r0 = await self._client.get(self.base_url)
-        if r0.status_code >= 400:
-            raise XuiClientError(f"login: GET base failed HTTP {r0.status_code}")
-        m = CSRF_RE.search(r0.text)
-        self._csrf = m.group(1) if m else None
+        """Authenticate using the 3x-ui API token.
 
-        r = await self._client.post(
-            self.base_url + "login",
-            data={"username": self.username, "password": self.password},
-            headers=self._headers(),
-        )
-        data = await self._require_ok(r, what="login")
-        # a fresh CSRF is sometimes re-issued in the login response body
-        if r.text and CSRF_RE.search(r.text):
-            self._csrf = CSRF_RE.search(r.text).group(1)
-        if not self._csrf and not data.get("success"):
-            raise XuiClientError("login: no CSRF token and login not successful")
+        The operator creates an API token inside the 3x-ui panel and enters
+        it here (with the panel's base URL + port).  The token is sent in
+        the ``X-Token`` header on every request — no cookie session, no
+        CSRF dance, no username/password form login.
+        """
+        if not self.api_token:
+            raise XuiClientError("login: no API token provided")
         self._logged_in = True
 
     # ------------------------------------------------------------------

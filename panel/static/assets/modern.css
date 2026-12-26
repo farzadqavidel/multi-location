@@ -180,6 +180,8 @@ table#countries code { background: #edf3fb; color: #4b5e7a; }
 .card > article > fieldset, .row-editor fieldset { border-color: #e4eaf2; background: #fbfcfe; border-radius: 13px; }
 .card > article > fieldset { background: transparent; }
 .pw-eye { color: #75839a; }
+.pw-wrap { display: flex; align-items: center; gap: .4rem; }
+.pw-wrap input { width: 100%; }
 pre.log, .card > pre, details pre { background: #111b2d; color: #d9e3f2; border: 1px solid #25344c; border-radius: 12px; }
 
 /* Wizard flow and selection states. */

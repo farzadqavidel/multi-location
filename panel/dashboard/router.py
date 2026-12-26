@@ -212,13 +212,12 @@ async def _async_get_xui_client(db: Session) -> XuiClient | None:
     if link is None:
         return None
     creds = decrypt_creds(link.password_enc) if link.password_enc else None
-    password = creds.get("password") if creds else None
-    if not password:
+    api_token = creds.get("api_token") if creds else None
+    if not api_token:
         return None
     client = XuiClient(
         base_url=link.base_url,
-        username=link.username,
-        password=password,
+        api_token=api_token,
     )
     await client.login()
     return client

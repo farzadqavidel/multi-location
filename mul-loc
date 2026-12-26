@@ -323,9 +323,13 @@ uninstall_program() {
         return
     fi
     echo
-    warn "This will STOP the service and REMOVE ${INSTALL_PREFIX} completely."
-    warn "3x-ui entries created by the panel will be cleaned up."
-    warn "3x-ui itself is NOT touched."
+    warn "This will COMPLETELY remove:"
+    warn "  • The psiphon-3x-ui service and all its files (${INSTALL_PREFIX})"
+    warn "  • All 3x-ui inbounds, outbounds and routing rules this panel created"
+    warn "  • All tunnel services, systemd units and helper scripts"
+    warn "  • The mul-loc menu itself"
+    warn "3x-ui itself is NOT removed — only the entries this panel created."
+    warn "The cloned GitHub files remain on disk."
     printf '%sType "yes" to confirm: %s' "$C_WARN" "$C_RESET"
     local confirm
     read -r confirm || confirm=""
@@ -333,13 +337,50 @@ uninstall_program() {
         info "Uninstall cancelled."
         return
     fi
+
+    # Phase 1: clean 3x-ui entries + stop services + remove install prefix.
+    # The installer's --uninstall handles the 3x-ui API cleanup (inbounds,
+    # outbounds, routing rules) using the stored API token, then tears down
+    # systemd units, the venv, the DB, the service user, and the install tree.
     if [[ -x "$INSTALL_SCRIPT" ]]; then
-        info "Running installer uninstall ..."
+        info "Running installer uninstall (3x-ui cleanup + service teardown) ..."
         bash "$INSTALL_SCRIPT" --uninstall
     else
-        err "install.sh not found at ${INSTALL_SCRIPT}."
-        err "Remove manually: sudo rm -rf ${INSTALL_PREFIX}"
+        warn "install.sh not found at ${INSTALL_SCRIPT}."
+        warn "Falling back to manual teardown."
+        systemctl stop psiphon-3x-ui.service 2>/dev/null || true
+        systemctl disable psiphon-3x-ui.service 2>/dev/null || true
+        for unit in $(systemctl list-units --type=service --all --plain --no-legend 2>/dev/null \
+                       | awk '{print $1}' | grep '^psiphon-tunnel@' 2>/dev/null); do
+            systemctl stop "$unit" 2>/dev/null || true
+        done
+        rm -f /etc/systemd/system/psiphon-3x-ui.service \
+              /etc/systemd/system/psiphon-tunnel@.service \
+              /usr/local/sbin/psiphon-3x-ui-admin \
+              /usr/local/libexec/psiphon-3x-ui/update_panel.py \
+              /usr/local/libexec/psiphon-3x-ui/cert_permissions.py 2>/dev/null || true
+        systemctl daemon-reload 2>/dev/null || true
+        rm -rf "$INSTALL_PREFIX"
+        warn "Manual teardown done. 3x-ui entries may still need manual cleanup."
     fi
+
+    # Phase 2: remove mul-loc itself (the menu that is currently running).
+    local self_path
+    self_path="$(readlink -f "$0" 2>/dev/null || echo "$0")"
+    if [[ "$self_path" == "/usr/local/sbin/mul-loc" || "$self_path" == "/usr/local/bin/mul-loc" ]]; then
+        info "Removing mul-loc menu (${self_path}) ..."
+        rm -f "$self_path"
+        ok "mul-loc removed."
+    else
+        warn "mul-loc is running from a non-standard path (${self_path})."
+        warn "Remove it manually: sudo rm -f ${self_path}"
+    fi
+
+    echo
+    ok "Uninstall complete."
+    info "The cloned GitHub files remain in the repository directory."
+    info "3x-ui itself is untouched — only this panel's entries were removed."
+    exit 0
 }
 
 install_program() {

@@ -93,7 +93,12 @@ class PortAssignment(Base):
 
 
 class XuiLink(Base):
-    """Stored 3x-ui API credentials (password encrypted at rest)."""
+    """Stored 3x-ui API credentials (API token encrypted at rest).
+
+    The ``username`` column is retained for schema compatibility but is no
+    longer used for auth — the API token stored (encrypted) in
+    ``password_enc`` is what authenticates all 3x-ui API calls.
+    """
 
     __tablename__ = "xui_link"
 
