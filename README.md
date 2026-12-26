@@ -146,6 +146,38 @@ created. Inbounds and outbounds you made yourself are never touched.
 
 ---
 
+## `mul-loc` terminal menu
+
+The installer places a command-line management menu at `/usr/local/sbin/mul-loc`
+(program name **multi-location**, short command **mul-loc**). Run it on the
+server to manage the program from the terminal without touching the web panel:
+
+```bash
+mul-loc            # open the menu (run as root, or it will escalate via sudo)
+```
+
+The interactive menu shows the current status (service, port, database, listener,
+tunnels) and lets you operate the program directly:
+
+| Choice | Action |
+| ------ | ------ |
+| 1 | View program status — service state, panel port, admin user, database, listener, tunnel counts, dashboard URL |
+| 2 | Restart the panel service (`psiphon-3x-ui.service`) |
+| 3 | Change the panel password (via `psiphon-3x-ui-admin reset-password`) |
+| 4 | Start the panel service |
+| 5 | Stop the panel service |
+| 6 | View recent panel + installer logs |
+| 7 | Print / open the web dashboard URL |
+| 8 | Fully uninstall the program (runs `install.sh --uninstall`) |
+| 9 | Install / upgrade the program (runs `install.sh`) |
+| 0 | Exit |
+
+Actions that need root re-exec themselves under `sudo` automatically. The menu
+detects whether the program is installed and reflects the real service state on
+every screen.
+
+---
+
 ## First run
 
 Log in at `http://<SERVER_IP>:<PORT>` to enter a seven-step wizard:

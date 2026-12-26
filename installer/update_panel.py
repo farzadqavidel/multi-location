@@ -1488,11 +1488,17 @@ class Updater:
         marker = identity(self.files.json(metadata), revision_optional=True)
         helper = self.files.read(source / "installer/update_panel.py", MAX_MANAGED)
         admin_launcher = self.files.read(source / "installer/admin_recovery.py", MAX_MANAGED)
+        mul_loc_script = self.files.read(source / "mul-loc", MAX_MANAGED)
         units = {
             key: self.render(key, self.files.read(source / MANAGED[key][0], MAX_MANAGED))
             for key in ("download_unit", "install_unit", "recover_unit")
         }
-        if not helper or not admin_launcher or any(not content for content in units.values()):
+        if (
+            not helper
+            or not admin_launcher
+            or not mul_loc_script
+            or any(not content for content in units.values())
+        ):
             raise UpdateError("Updater bootstrap files must not be empty.")
         self.files.mkdir(self.paths.libexec.parent, 0o755)
         self.files.mkdir(self.paths.libexec, 0o755)
@@ -1505,6 +1511,8 @@ class Updater:
         # compatibility with previous trusted helpers' strict manifests. The
         # stable launcher executes the active wheel after dropping privileges.
         self.files.write(self.paths.sbin / "psiphon-3x-ui-admin", admin_launcher, 0o755)
+        # mul-loc: the operator's terminal management menu.
+        self.files.write(self.paths.sbin / "mul-loc", mul_loc_script, 0o755)
         self.files.put_json(
             self.paths.state / "admin.json",
             {"prefix": str(self.paths.prefix), "user": self.user, "group": self.group},

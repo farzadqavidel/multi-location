@@ -334,6 +334,7 @@ run_uninstall() {
     rmdir /etc/systemd/system/psiphon-3x-ui.service.d 2>/dev/null || true
     rm -f /usr/local/libexec/psiphon-3x-ui/update_panel.py
     rm -f /usr/local/sbin/psiphon-3x-ui-admin
+    rm -f /usr/local/sbin/mul-loc
     # Fixed root-owned workspace includes staged source and candidate venvs.
     # Never remove the /run lock inode while this installer still holds it.
     rm -rf /var/lib/psiphon-3x-ui-updater
@@ -533,6 +534,10 @@ Usage: install.sh [--uninstall]
              Psiphon tunnel instances are stopped. The 3x-ui inbounds and
              outbounds this panel created are removed from 3x-ui; the 3x-ui
              panel itself and everything else in it are left untouched.
+
+  The terminal management menu is installed to /usr/local/sbin/mul-loc.
+  After install, run `mul-loc` on the server for status, restart,
+  password change, logs, and uninstall.
 EOF
             exit 0
             ;;
