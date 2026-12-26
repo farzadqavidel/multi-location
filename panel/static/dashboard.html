@@ -502,6 +502,20 @@
                      inbounds so the operator picks a different template. -->
                 <button class="outline" @click="openEditInbound(c)"
                         :disabled="!c.enabled">Edit inbound</button>
+                <!-- Per-country 3x-UI add/remove: clone the template inbound
+                     + outbound + routing into 3x-ui, or tear them down. The
+                     button toggles based on whether a CloneRecord exists for
+                     this country. -->
+                <button x-show="!c.inbound_id" x-cloak class="outline"
+                        @click="addCountryTo3xui(c)"
+                        :disabled="busy.xui_country === c.code"
+                        :aria-busy="busy.xui_country === c.code"
+                        x-text="busy.xui_country === c.code ? 'Adding…' : 'Add to 3xUI panel'"></button>
+                <button x-show="c.inbound_id" x-cloak class="danger"
+                        @click="removeCountryFrom3xui(c)"
+                        :disabled="busy.xui_country === c.code"
+                        :aria-busy="busy.xui_country === c.code"
+                        x-text="busy.xui_country === c.code ? 'Removing…' : 'Remove country from 3xUI'"></button>
                 <!-- Phase 28 (item 3): ping THIS country's tunnel. After the
                      country is enabled a 10 s cooldown runs so the operator
                      cannot ping before Psiphon has finished establishing the
@@ -965,7 +979,7 @@
         },
         busy: { countries: false, ports: false, reapply: false, backup: false,
                 rotate: false, port: false, reclone: false, ping: "", tls: false,
-                user: false },
+                user: false, xui: false, xui_country: "" },
         // Phase 28 (item 3): per-country ping state.
         //   cooldown[code] — seconds remaining before Ping test unlocks. Set to
         //     10 when a country is enabled, so the operator has to wait for the
@@ -1435,6 +1449,73 @@
             this.notify(`network error: ${e.message}`, "err");
           } finally {
             this.busy.reclone = false;
+          }
+        },
+
+        // Per-country 3x-UI add: clone the template inbound + outbound +
+        // routing into 3x-ui, then re-apply the tunnel. The button in the
+        // actions column calls this when no inbound_id is set.
+        async addCountryTo3xui(c) {
+          this.busy.xui_country = c.code;
+          try {
+            const r = await this._mutatingFetch(`/api/dashboard/countries/${c.code}/_add-3xui`, {
+              method: "POST",
+              headers: await this._csrfHeaders(),
+            });
+            const body = await r.json();
+            if (!r.ok) {
+              this.notify(`add to 3x-UI failed: ${body.detail || r.status}`, "err");
+              await this.refreshAll();
+              return;
+            }
+            this.countries = this.countries.map(x => x.code === c.code ? body : x);
+            let msg = `${c.code} added to 3x-UI panel`;
+            if (body.clone_result && body.clone_result.success) {
+              msg += ` — inbound #${body.clone_result.inbound_id}`;
+            } else if (body.clone_result && !body.clone_result.success) {
+              msg += ` — clone failed: ${body.clone_result.error}`;
+            }
+            if (body.apply_result && body.apply_result.status) {
+              msg += ` • apply=${body.apply_result.status}`;
+            }
+            this.notify(msg, body.clone_result && !body.clone_result.success ? "err" : "ok");
+            await this.refreshAll();
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.busy.xui_country = "";
+          }
+        },
+
+        // Per-country 3x-UI remove: delete the cloned inbound, strip the
+        // Xray outbound + routing, and drop the CloneRecord row. The tunnel
+        // unit and PortAssignment are left intact.
+        async removeCountryFrom3xui(c) {
+          this.busy.xui_country = c.code;
+          try {
+            const r = await this._mutatingFetch(`/api/dashboard/countries/${c.code}/_remove-3xui`, {
+              method: "POST",
+              headers: await this._csrfHeaders(),
+            });
+            const body = await r.json();
+            if (!r.ok) {
+              this.notify(`remove from 3x-UI failed: ${body.detail || r.status}`, "err");
+              await this.refreshAll();
+              return;
+            }
+            this.countries = this.countries.map(x => x.code === c.code ? body : x);
+            const s = body.summary || {};
+            let msg = `${c.code} removed from 3x-UI panel`;
+            if (s.deleted_inbound) msg += " — inbound deleted";
+            if (s.deleted_inbound_error) msg += ` — inbound delete: ${s.deleted_inbound_error}`;
+            if (s.removed_xray_routing) msg += " — routing stripped";
+            if (s.removed_xray_routing_error) msg += ` — routing: ${s.removed_xray_routing_error}`;
+            this.notify(msg);
+            await this.refreshAll();
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.busy.xui_country = "";
           }
         },
 

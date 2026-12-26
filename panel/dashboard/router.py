@@ -1332,6 +1332,166 @@ async def reclone_country(
     return response
 
 
+@router.post("/countries/{code}/_add-3xui", status_code=status.HTTP_200_OK)
+async def add_country_to_3xui(
+    code: str,
+    user: Annotated[dict, Depends(get_current_user)],
+    db: Session = Depends(get_db),  # noqa: B008  FastAPI idiom
+) -> dict[str, Any]:
+    """Clone the template inbound for one country into 3x-ui and bind routing.
+
+    The dashboard's per-country "Add to 3xUI panel" button targets this
+    endpoint. It clones the wizard's stored template inbound for the country
+    (via :func:`panel.wizard.clone.clone_for_country`, which also writes the
+    Xray outbound + routing rule), then re-applies the tunnel so the clone's
+    remark + listener match the country's ports.
+
+    Failures are reported via the ``clone_result`` / ``apply_result`` fields
+    rather than raised, so the SPA can render them inline.
+    """
+    _require_wizard_completed(db)
+    country = _get_country(db, code)
+
+    assignment = (
+        db.query(PortAssignment).filter(PortAssignment.country_code == country.code).first()
+    )
+    if assignment is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(f"{country.code} has no PortAssignment — enable it with ports first"),
+        )
+
+    wizard = (
+        db.query(Wizard)
+        .filter(Wizard.wizard_completed.is_(True))
+        .order_by(Wizard.id.desc())
+        .first()
+    )
+    template_id = _read_template_id_from_wizard(wizard)
+    if template_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="no 3x-ui template inbound stored — set it in the wizard first",
+        )
+
+    client: XuiClient | None = None
+    clone_result: dict[str, Any]
+    try:
+        client = await _async_get_xui_client(db)
+        if client is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="no cached 3x-ui creds — set them in the 3x-UI section first",
+            )
+        clone_result = await clone_for_country(
+            country.code,
+            template_id,
+            db,
+            client,
+        )
+    finally:
+        if client is not None:
+            with contextlib.suppress(Exception):
+                await client.aclose()
+
+    spec = PortAssignmentSpec(
+        country_code=country.code,
+        socks_port=int(assignment.socks_port),
+        public_port=int(assignment.public_port),
+    )
+    apply_event = apply_country(spec)
+
+    response = _country_card(country, db)
+    response["apply_result"] = {
+        "status": apply_event.status,
+        "progress": int(apply_event.progress),
+        "message": apply_event.message,
+    }
+    response["clone_result"] = clone_result
+    if clone_result.get("success"):
+        response["routing_result"] = {
+            "applied": bool(clone_result.get("routing_applied")),
+            "error": clone_result.get("routing_error"),
+            "inbound_tag": clone_result.get("inbound_tag"),
+        }
+    return response
+
+
+@router.post("/countries/{code}/_remove-3xui", status_code=status.HTTP_200_OK)
+async def remove_country_from_3xui(
+    code: str,
+    user: Annotated[dict, Depends(get_current_user)],
+    db: Session = Depends(get_db),  # noqa: B008  FastAPI idiom
+) -> dict[str, Any]:
+    """Tear down one country's 3x-ui clone + outbound + routing rule.
+
+    The dashboard's per-country "Remove country from 3xUI" button targets
+    this endpoint. It deletes the cloned inbound from 3x-ui, strips the
+    country's Xray outbound + routing rule(s), and removes the
+    ``CloneRecord`` row — leaving the Country row and PortAssignment intact
+    (the tunnel unit is NOT stopped; this only removes the 3x-ui side).
+    """
+    _require_wizard_completed(db)
+    country = _get_country(db, code)
+
+    summary: dict[str, Any] = {
+        "code": country.code,
+        "deleted_inbound": False,
+        "deleted_inbound_error": None,
+        "removed_clone_record": False,
+        "removed_xray_routing": False,
+        "removed_xray_routing_error": None,
+    }
+
+    clone = db.query(CloneRecord).filter(CloneRecord.country_code == country.code).first()
+    inbound_id: int | None = None
+    if clone is not None:
+        inbound_id = int(clone.inbound_id)
+
+    client: XuiClient | None = None
+    try:
+        client = await _async_get_xui_client(db)
+        if client is None:
+            if inbound_id is not None:
+                summary["deleted_inbound_error"] = "no cached 3x-ui creds"
+            summary["removed_xray_routing_error"] = "no cached 3x-ui creds"
+        else:
+            if inbound_id is not None:
+                try:
+                    await client.delete_inbound(inbound_id)
+                    summary["deleted_inbound"] = True
+                except XuiClientError as exc:
+                    summary["deleted_inbound_error"] = str(exc)
+                except Exception as exc:  # noqa: BLE001
+                    summary["deleted_inbound_error"] = f"{type(exc).__name__}: {exc}"
+            rok, rerr = await remove_country_binding(client, country.code)
+            summary["removed_xray_routing"] = rok
+            if not rok:
+                summary["removed_xray_routing_error"] = rerr
+                _log.warning(
+                    "remove_country_from_3xui routing cleanup for %s failed: %s",
+                    country.code, rerr,
+                )
+    except Exception as exc:  # noqa: BLE001  teardown must always return
+        summary["removed_xray_routing"] = False
+        summary["removed_xray_routing_error"] = f"{type(exc).__name__}: {exc}"
+        _log.exception("remove_country_from_3xui raised for %s", country.code)
+    finally:
+        if client is not None:
+            with contextlib.suppress(Exception):
+                await client.aclose()
+
+    if clone is not None:
+        db.delete(clone)
+        db.commit()
+        summary["removed_clone_record"] = True
+
+    # Return the refreshed country card so the SPA can update in place.
+    response = _country_card(country, db)
+    response["summary"] = summary
+    return response
+
+
 @router.delete("/countries/{code}", status_code=status.HTTP_200_OK)
 async def delete_country(
     code: str,
