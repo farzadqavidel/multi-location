@@ -2,7 +2,7 @@
 
 Each selected country spawns one ``psiphon-tunnel-core`` process with a config
 JSON containing ``EgressRegion`` and ``LocalSocksProxyPort``. Configs live under
-``/opt/psiphon-3x-ui/config/<CODE>.json`` and processes are supervised via the
+``/opt/multi-location/config/<CODE>.json`` and processes are supervised via the
 templated ``systemd`` unit ``psiphon-tunnel@<CODE>.service``.
 
 This module contains three concerns:
@@ -286,7 +286,7 @@ def _resolve_upstream_credentials() -> dict[str, Any]:
                 raise PsiphonCredentialError(
                     f"STUB credential detected for {fieldname} — env var "
                     f"{envname} {reason}. Set {envname} in "
-                    f"/opt/psiphon-3x-ui/panel.env (then `systemctl restart "
+                    f"/opt/multi-location/panel.env (then `systemctl restart "
                     "psiphon-3x-ui`) with your real Psiphon-Inc-issued value "
                     "or unset it to fall back to the panel's baked-in "
                     "public-bootstrap default. See docs/TROUBLESHOOTING.md."
@@ -306,7 +306,7 @@ def _resolve_upstream_credentials() -> dict[str, Any]:
                 f"STUB credential detected for RemoteServerListUrl — env var "
                 f"PSIPHON_REMOTE_SERVER_LIST_URL {reason}. Set "
                 f"PSIPHON_REMOTE_SERVER_LIST_URL in "
-                f"/opt/psiphon-3x-ui/panel.env (then `systemctl restart "
+                f"/opt/multi-location/panel.env (then `systemctl restart "
                 "psiphon-3x-ui`) with a real https Psiphon-Inc server-list "
                 "URL or unset it to fall back to the panel's baked-in "
                 "4-mirror public-bootstrap default. See "
@@ -378,7 +378,7 @@ def render_config(country_code: str, socks_port: int) -> dict[str, Any]:
     `PSIPHON_REMOTE_SERVER_LIST_SIGNATURE_PUBLIC_KEY`) become OPTIONAL
     OVERRIDES — a commercial sponsor can substitute its own PropChannel /
     SponsorId / signed server-list URL / sig-pubkey via `${ENV_FILE}`
-    (/opt/psiphon-3x-ui/panel.env) without forking the panel. See
+    (/opt/multi-location/panel.env) without forking the panel. See
     `_resolve_upstream_credentials` for the override precedence + the
     placeholder-rejection rules that fire only on operator-supplied BAD
     overrides (the default code path never raises).

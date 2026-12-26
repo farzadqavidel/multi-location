@@ -52,7 +52,7 @@ Every helper is safe to re-run:
 ## Uninstall
 
 `../install.sh --uninstall` stops + disables the panel service, removes
-`${INSTALL_PREFIX}` (`/opt/psiphon-3x-ui`) and the `psiphon3xui` system
+`${INSTALL_PREFIX}` (`/opt/multi-location`) and the `psiphon3xui` system
 user/group. It also deletes the 3x-ui entries this panel created — the
 per-country cloned inbounds and their `psiphon-out-<CC>` outbounds, via
 `python -m panel.uninstall` (the routing rules go with the inbound). The

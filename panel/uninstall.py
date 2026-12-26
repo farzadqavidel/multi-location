@@ -89,7 +89,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         required=False,
         default=None,
         help=(
-            "SQLite DB path. Defaults to PSIPHON3XUI_DB_PATH env or /opt/psiphon-3x-ui/panel.db."
+            "SQLite DB path. Defaults to PSIPHON3XUI_DB_PATH env or /opt/multi-location/panel.db."
         ),
     )
     p.add_argument(
@@ -173,7 +173,7 @@ async def _cleanup(db_path: str | None, *, dry_run: bool) -> dict[str, Any]:
                 "could not decrypt the cached 3x-ui API token — "
                 "PSIPHON3XUI_SESSION_SECRET does not match the one that "
                 "encrypted it. Load the panel's env file before running this "
-                "module (set -a; source /opt/psiphon-3x-ui/panel.env; set +a)."
+                "module (set -a; source /opt/multi-location/panel.env; set +a)."
             )
             return report
 

@@ -9,9 +9,9 @@ Requires=psiphon-3x-ui-update-recover.service
 Type=simple
 # ExecStart is templated by panel_install.sh (Phase 2): it points to the venv
 # python running `python -m panel`. Use EnvironmentFile for host/port/secret.
-WorkingDirectory=/opt/psiphon-3x-ui
-EnvironmentFile=/opt/psiphon-3x-ui/panel.env
-ExecStart=/opt/psiphon-3x-ui/venv/bin/python -m panel
+WorkingDirectory=__INSTALL_PREFIX__
+EnvironmentFile=__INSTALL_PREFIX__/panel.env
+ExecStart=__INSTALL_PREFIX__/venv/bin/python -m panel
 # Phase 24 Hotfix #8 (Bug: operator's install terminal shows
 #   ``Failed to restart psiphon-3x-ui.service: Unit psiphon-3x-ui.service
 #   not found.`` between the ``[seed] country table synced (33 entries)``
@@ -68,7 +68,7 @@ ProtectHome=tmpfs
 BindReadOnlyPaths=-/root/cert
 PrivateTmp=true
 # The root-owned prefix is sticky: SQLite can create sidecars but cannot replace tls/.
-ReadWritePaths=/opt/psiphon-3x-ui
+ReadWritePaths=__INSTALL_PREFIX__
 # Allowing bind to the admin-chosen panel port across the high range:
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE

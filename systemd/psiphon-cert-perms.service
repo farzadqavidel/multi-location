@@ -7,10 +7,10 @@ User=root
 Group=root
 # Root-owned code outside the panel's group-writable installation prefix.
 # Only root-owned PEMs in these trees become group-readable, never writable.
-ExecStart=/usr/bin/python3 -I /usr/local/libexec/psiphon-3x-ui/cert_permissions.py --group psiphon3xui --directory /root/cert --directory /opt/psiphon-3x-ui/tls
+ExecStart=/usr/bin/python3 -I __LIBEXEC_DIR__/cert_permissions.py --group psiphon3xui --directory /root/cert --directory __INSTALL_PREFIX__/tls
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=-/root/cert -/opt/psiphon-3x-ui/tls
+ReadWritePaths=-/root/cert -__INSTALL_PREFIX__/tls
 PrivateTmp=true
 PrivateDevices=true
 ProtectKernelTunables=true

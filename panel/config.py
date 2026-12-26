@@ -66,7 +66,7 @@ class Settings(BaseSettings):
     tls_reload_interval: int = Field(default=60, ge=0, le=86400)
 
     # Where the panel SQLite database lives.
-    db_path: Path = Path("/opt/psiphon-3x-ui/panel.db")
+    db_path: Path = Path("/opt/multi-location/panel.db")
 
     # Check the main update channel every five minutes. Zero disables automatic
     # checks; authenticated, explicitly requested updates remain available.
@@ -74,13 +74,13 @@ class Settings(BaseSettings):
     # Requests/cache are panel-owned; helper results/staging are root-owned.
     # None follows db_path so custom installation prefixes work unchanged.
     updates_dir: Path | None = None
-    update_state_dir: Path = Path("/var/lib/psiphon-3x-ui-updater")
+    update_state_dir: Path = Path("/opt/multi-location/var")
 
     # Where per-country generated Psiphon configs are written by the wizard.
-    psiphon_config_dir: Path = Path("/opt/psiphon-3x-ui/config")
+    psiphon_config_dir: Path = Path("/opt/multi-location/config")
 
     # Where the psiphon-tunnel-core binary lives (set by the installer).
-    psiphon_binary: Path = Path("/opt/psiphon-3x-ui/bin/psiphon-tunnel-core")
+    psiphon_binary: Path = Path("/opt/multi-location/bin/psiphon-tunnel-core")
 
     # Repository path to countries.yaml (overridable for tests).
     countries_file: Path = COUNTRIES_FILE

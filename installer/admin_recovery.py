@@ -43,8 +43,8 @@ class ArgumentParser(argparse.ArgumentParser):
 
 @dataclass(frozen=True)
 class Host:
-    state: Path = Path("/var/lib/psiphon-3x-ui-updater")
-    lock_dir: Path = Path("/run/psiphon-3x-ui-updater")
+    state: Path = Path("/opt/multi-location/var")
+    lock_dir: Path = Path("/opt/multi-location/run")
     systemd: Path = Path("/etc/systemd/system")
     owner: int = 0
     anchor: Path | None = None

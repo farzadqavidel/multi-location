@@ -55,7 +55,7 @@ per-country Psiphon tunnels and capture the 3x-ui inbound to clone:
 
 1. `POST /api/wizard/apply` — Server-Sent Events stream. For each selected
    country the panel **writes** a Psiphon config to
-   `/opt/psiphon-3x-ui/config/<CODE>.json` (via
+   `/opt/multi-location/config/<CODE>.json` (via
    [`panel.psiphon.write_config`](psiphon/__init__.py)), **starts** the
    `psiphon-tunnel@<CODE>.service` systemd unit (via
    [`panel.psiphon.start_unit`](psiphon/__init__.py)), confirms **active
@@ -88,7 +88,7 @@ Every per-country tunnel is a systemd instantiated unit
 ([`systemd/psiphon-tunnel@.service`](../systemd/psiphon-tunnel@.service))
 parameterised by the uppercased country code:
 
-* **Config:** `/opt/psiphon-3x-ui/config/<CODE>.json` — written by
+* **Config:** `/opt/multi-location/config/<CODE>.json` — written by
   [`panel.psiphon.render_config`](psiphon/__init__.py) + `write_config`
   with `EgressRegion=<CODE>`, `LocalSocksProxyPort=<socks_port>` (one
   distinct port per country maintained in the `PortAssignment` table),

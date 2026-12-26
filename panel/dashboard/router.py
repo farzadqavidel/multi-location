@@ -428,7 +428,7 @@ def _panel_env_path() -> Path:
 
     Sits as a sibling of ``panel.db`` (i.e. ``${INSTALL_PREFIX}/panel.env``).
     The systemd unit ``psiphon-3x-ui.service`` declares
-    ``EnvironmentFile=/opt/psiphon-3x-ui/panel.env`` and the installer
+    ``EnvironmentFile=/opt/multi-location/panel.env`` and the installer
     (installer/panel_install.sh) writes it via heredoc.
     """
     return _panel_db_path().parent / "panel.env"
@@ -517,7 +517,7 @@ _TLS_READ_REMEDIATION = (
     "The panel service runs as the unprivileged psiphon3xui user behind the "
     "unit's ProtectHome sandbox: only /root/cert is exposed from /root. "
     "The installed psiphon-cert-perms.timer automatically grants group-read "
-    "access to root-owned PEM files under /root/cert and /opt/psiphon-3x-ui/tls "
+    "access to root-owned PEM files under /root/cert and /opt/multi-location/tls "
     "after renewals. No manual chmod or restart is needed. If this error "
     "persists, check psiphon-cert-perms.service: source files must be in those "
     "managed trees, not symlinks to files outside them. Other certificate "

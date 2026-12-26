@@ -26,14 +26,16 @@
 set -uo pipefail
 
 # ── Constants ────────────────────────────────────────────────────────────────
-INSTALL_PREFIX="/opt/psiphon-3x-ui"
+# The entire program lives in this directory — the script resolves its own
+# location so mul-loc works from any CWD as long as it stays in the project.
+INSTALL_PREFIX="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 ENV_FILE="${INSTALL_PREFIX}/panel.env"
 DB_PATH="${INSTALL_PREFIX}/panel.db"
 VENV_DIR="${INSTALL_PREFIX}/venv"
 LOG_FILE="${INSTALL_PREFIX}/install.log"
 SERVICE="psiphon-3x-ui.service"
 TUNNEL_SERVICE="psiphon-tunnel@.service"
-ADMIN_BIN="/usr/local/sbin/psiphon-3x-ui-admin"
+ADMIN_BIN="${INSTALL_PREFIX}/sbin/psiphon-3x-ui-admin"
 INSTALL_SCRIPT="${INSTALL_PREFIX}/install.sh"
 SCRIPT_NAME="mul-loc"
 
@@ -356,9 +358,9 @@ uninstall_program() {
         done
         rm -f /etc/systemd/system/psiphon-3x-ui.service \
               /etc/systemd/system/psiphon-tunnel@.service \
-              /usr/local/sbin/psiphon-3x-ui-admin \
-              /usr/local/libexec/psiphon-3x-ui/update_panel.py \
-              /usr/local/libexec/psiphon-3x-ui/cert_permissions.py 2>/dev/null || true
+              "${INSTALL_PREFIX}/sbin/psiphon-3x-ui-admin" \
+              "${INSTALL_PREFIX}/libexec/update_panel.py" \
+              "${INSTALL_PREFIX}/libexec/cert_permissions.py" 2>/dev/null || true
         systemctl daemon-reload 2>/dev/null || true
         rm -rf "$INSTALL_PREFIX"
         warn "Manual teardown done. 3x-ui entries may still need manual cleanup."
@@ -367,7 +369,7 @@ uninstall_program() {
     # Phase 2: remove mul-loc itself (the menu that is currently running).
     local self_path
     self_path="$(readlink -f "$0" 2>/dev/null || echo "$0")"
-    if [[ "$self_path" == "/usr/local/sbin/mul-loc" || "$self_path" == "/usr/local/bin/mul-loc" ]]; then
+    if [[ "$self_path" == "${INSTALL_PREFIX}/mul-loc" ]]; then
         info "Removing mul-loc menu (${self_path}) ..."
         rm -f "$self_path"
         ok "mul-loc removed."

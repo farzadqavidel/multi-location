@@ -90,7 +90,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help=(
             "Override the SQLite DB path. Defaults to PSIPHON3XUI_DB_PATH env "
-            "or /opt/psiphon-3x-ui/panel.db."
+            "or /opt/multi-location/panel.db."
         ),
     )
     return p.parse_args(argv)

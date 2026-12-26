@@ -356,11 +356,15 @@ EOF
     # The unit already has ExecStart / EnvironmentFile paths baked in that
     # match our INSTALL_PREFIX defaults; if the user chose a non-default
     # prefix we'd sed-substitute. For now install verbatim and rely on the
-    # standard /opt/psiphon-3x-ui layout matching.
+    # standard project layout matching.
     install -m 0644 "${SYSTEMD_UNIT_SRC}" "${SYSTEMD_UNIT_DST}"
     # Substitute the venv + binary paths explicitly to avoid surprising
     # configurations after a partial re-install.
     sed -i \
+        -e "s|__INSTALL_PREFIX__|${INSTALL_PREFIX}|g" \
+        -e "s|__LIBEXEC_DIR__|${INSTALL_PREFIX}/libexec|g" \
+        -e "s|__STATE_DIR__|${INSTALL_PREFIX}/var|g" \
+        -e "s|__LOCK_DIR__|${INSTALL_PREFIX}/run|g" \
         -e "s|^ExecStart=.*|ExecStart=${VENV_DIR}/bin/python -m panel|" \
         -e "s|^EnvironmentFile=.*|EnvironmentFile=${ENV_FILE}|" \
         -e "s|^WorkingDirectory=.*|WorkingDirectory=${INSTALL_PREFIX}|" \
@@ -446,6 +450,12 @@ EOF
     if [[ -f "${TUNNEL_UNIT_SRC}" ]]; then
         install -m 0644 "${TUNNEL_UNIT_SRC}" "${TUNNEL_UNIT_DST}" \
             || warn "install of psiphon-tunnel@.service to ${TUNNEL_UNIT_DST} failed (continuing)."
+        sed -i \
+            -e "s|__INSTALL_PREFIX__|${INSTALL_PREFIX}|g" \
+            -e "s|__LIBEXEC_DIR__|${INSTALL_PREFIX}/libexec|g" \
+            -e "s|__STATE_DIR__|${INSTALL_PREFIX}/var|g" \
+            -e "s|__LOCK_DIR__|${INSTALL_PREFIX}/run|g" \
+            "${TUNNEL_UNIT_DST}"
         # Rewrinkle the User=/Group= lines if the operator renamed the
         # service user via PSIPHON3XUI_USER (mirrors the panel unit's
         # templating just below).
@@ -464,7 +474,7 @@ EOF
         # `-dataRootDirectory ${DATA_DIR}/%i` so each per-country
         # psiphon-tunnel-core process writes its server-list cache, obfuscated-
         # server-list registry, key material, etc. under
-        # `/opt/psiphon-3x-ui/data/<CODE>/`. Without this pre-create, the
+        # `/opt/multi-location/data/<CODE>/`. Without this pre-create, the
         # binary's first-run mkdir of `${DATA_DIR}/<CODE>` fails with
         # "failed to create datastore directory" → exit 1 → SOCKS5 listener
         # never bound → dashboard reports `connect 127.0.0.1:11000 failed:
@@ -523,7 +533,7 @@ EOF
     local CERT_PERMS_TIMER_SRC="${SCRIPT_DIR}/systemd/psiphon-cert-perms.timer"
     local CERT_PERMS_TIMER_DST="/etc/systemd/system/psiphon-cert-perms.timer"
     local CERT_PERMS_HELPER_SRC="${SCRIPT_DIR}/installer/cert_permissions.py"
-    local CERT_PERMS_HELPER_DIR="/usr/local/libexec/psiphon-3x-ui"
+    local CERT_PERMS_HELPER_DIR="${INSTALL_PREFIX}/libexec"
     local CERT_PERMS_HELPER_DST="${CERT_PERMS_HELPER_DIR}/cert_permissions.py"
     if [[ ! -f "${CERT_PERMS_UNIT_SRC}" || ! -f "${CERT_PERMS_TIMER_SRC}" || ! -f "${CERT_PERMS_HELPER_SRC}" ]]; then
         die "Missing certificate permission helper/templates — re-clone the repository."
@@ -537,8 +547,9 @@ EOF
     install -m 0644 -o root -g root "${CERT_PERMS_TIMER_SRC}" "${CERT_PERMS_TIMER_DST}" \
         || die "Could not install psiphon-cert-perms.timer."
     sed -i \
+        -e "s|__INSTALL_PREFIX__|${INSTALL_PREFIX}|g" \
+        -e "s|__LIBEXEC_DIR__|${INSTALL_PREFIX}/libexec|g" \
         -e "s|--group psiphon3xui|--group ${PSIPHON3XUI_GROUP}|" \
-        -e "s|/opt/psiphon-3x-ui/tls|${INSTALL_PREFIX}/tls|g" \
         "${CERT_PERMS_UNIT_DST}"
     # Ensure the optional bind source exists before the panel first starts;
     # later issuer-created files then appear inside the same read-only bind.

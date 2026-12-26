@@ -43,11 +43,11 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 REPOSITORY = "farzadqavidel/multi-location"
-DEFAULT_PREFIX = "/opt/psiphon-3x-ui"
+DEFAULT_PREFIX = "/opt/multi-location"
 DEFAULT_ACCOUNT = "psiphon3xui"
-STATE = Path("/var/lib/psiphon-3x-ui-updater")
-LOCK_DIR = Path("/run/psiphon-3x-ui-updater")
-LIBEXEC = Path("/usr/local/libexec/psiphon-3x-ui")
+STATE = Path("/opt/multi-location/var")
+LOCK_DIR = Path("/opt/multi-location/run")
+LIBEXEC = Path("/opt/multi-location/libexec")
 SYSTEMD = Path("/etc/systemd/system")
 POLKIT = Path("/etc/polkit-1/rules.d")
 PANEL_UNIT = "psiphon-3x-ui.service"
@@ -183,7 +183,7 @@ class Paths:
     libexec: Path = LIBEXEC
     systemd: Path = SYSTEMD
     polkit: Path = POLKIT
-    sbin: Path = Path("/usr/local/sbin")
+    sbin: Path = Path("/opt/multi-location/sbin")
 
     @property
     def inbox(self) -> Path:
@@ -1596,7 +1596,17 @@ def main(argv=None) -> int:
     os.chdir("/")
     signal.signal(signal.SIGTERM, signal_failure)
     signal.signal(signal.SIGINT, signal_failure)
-    paths = Paths(prefix=args.prefix)
+    # Build all paths from the prefix — everything lives inside the project dir.
+    prefix = Path(args.prefix).resolve()
+    paths = Paths(
+        prefix=prefix,
+        state=prefix / "var",
+        lock_dir=prefix / "run",
+        libexec=prefix / "libexec",
+        systemd=Path("/etc/systemd/system"),
+        polkit=Path("/etc/polkit-1/rules.d"),
+        sbin=prefix / "sbin",
+    )
     files = Files(paths, gid, uid)
     updater = Updater(paths, files, user=args.user, group=args.group)
     request = None

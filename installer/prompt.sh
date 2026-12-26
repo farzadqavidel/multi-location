@@ -92,7 +92,7 @@ run_prompt() {
     # Per-country tunnels establish out-of-the-box — no install-time survey
     # step. A commercial sponsor who needs its own PropChannel / SponsorId /
     # signed server-list URL / sig-pubkey can still set the PSIPHON_* env
-    # vars in /opt/psiphon-3x-ui/panel.env AFTER install (overrides the
+    # vars in /opt/multi-location/panel.env AFTER install (overrides the
     # defaults at render_config-time). See docs/TROUBLESHOOTING.md.
 
     ok "Port=${PANEL_PORT}  User=${PANEL_USER}  Pass=<hidden>  HTTPS=${PANEL_ENABLE_HTTPS}"

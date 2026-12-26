@@ -82,11 +82,11 @@ The installer:
 
 1. Installs system dependencies (`python3-venv`, `git`, `golang-go`, `jq`, `curl`, …).
 2. Builds `psiphon-tunnel-core` from the pinned upstream tag (`v2.0.39`).
-3. Creates the unprivileged `psiphon3xui` user and the `/opt/psiphon-3x-ui` prefix.
+3. Creates the unprivileged `psiphon3xui` user and the `/opt/multi-location` prefix.
 4. Prompts for a panel port and admin username/password — type your own, or press
    Enter for a generated value.
 5. Registers and starts `psiphon-3x-ui.service`, then prints the URL and
-   credentials (also logged to `/opt/psiphon-3x-ui/install.log`).
+   credentials (also logged to `/opt/multi-location/install.log`).
 
 It does **not** manage a host firewall — open the panel port and your public
 inbound ports yourself.
@@ -153,7 +153,7 @@ created. Inbounds and outbounds you made yourself are never touched.
 
 ## `mul-loc` terminal menu
 
-The installer places a command-line management menu at `/usr/local/sbin/mul-loc`
+The installer places a command-line management menu at `./mul-loc`
 (program name **multi-location**, short command **mul-loc**). Run it on the
 server to manage the program from the terminal without touching the web panel:
 
@@ -290,7 +290,7 @@ This does not obtain certificates or renew an issuer's subscription/license.
 The default paths are `/root/cert/ip/fullchain.pem` and `privkey.pem`.
 The installer-managed `psiphon-cert-perms.timer` automatically restores
 **group-read-only** access after an issuer recreates root-only files, also
-covering `/opt/psiphon-3x-ui/tls/`. Private keys are not made world-readable.
+covering `/opt/multi-location/tls/`. Private keys are not made world-readable.
 The panel sees `/root/cert` through a read-only bind; the rest of `/root`
 remains masked. Symlink targets outside these managed trees are deliberately
 not chmod'ed. For other locations, ensure the issuer keeps the files readable
@@ -307,7 +307,7 @@ Allow approximately two minutes for pickup when permission repair is needed.
 ## Configuration
 
 Runtime settings live in `panel.config.Settings` (env prefix `PSIPHON3XUI_`).
-The installer writes `/opt/psiphon-3x-ui/panel.env`, read by systemd via
+The installer writes `/opt/multi-location/panel.env`, read by systemd via
 `EnvironmentFile=`. Edit it and `systemctl restart psiphon-3x-ui` to apply.
 
 | Variable | Default | Purpose |
@@ -315,9 +315,9 @@ The installer writes `/opt/psiphon-3x-ui/panel.env`, read by systemd via
 | `PSIPHON3XUI_HOST` | `127.0.0.1` in code; installer writes `0.0.0.0` | uvicorn bind host |
 | `PSIPHON3XUI_PORT` | `8080` in code; chosen at install | uvicorn bind port |
 | `PSIPHON3XUI_SESSION_SECRET` | `dev-only-change-me` | signs session cookies and encrypts stored 3x-ui credentials — **must** be set in production |
-| `PSIPHON3XUI_DB_PATH` | `/opt/psiphon-3x-ui/panel.db` | SQLite database |
-| `PSIPHON3XUI_PSIPHON_BINARY` | `/opt/psiphon-3x-ui/bin/psiphon-tunnel-core` | binary the per-country units execute |
-| `PSIPHON3XUI_PSIPHON_CONFIG_DIR` | `/opt/psiphon-3x-ui/config` | per-country generated configs |
+| `PSIPHON3XUI_DB_PATH` | `/opt/multi-location/panel.db` | SQLite database |
+| `PSIPHON3XUI_PSIPHON_BINARY` | `/opt/multi-location/bin/psiphon-tunnel-core` | binary the per-country units execute |
+| `PSIPHON3XUI_PSIPHON_CONFIG_DIR` | `/opt/multi-location/config` | per-country generated configs |
 | `PSIPHON3XUI_COUNTRIES_FILE` | packaged `panel/data/countries.yaml` | egress-region list |
 | `PSIPHON3XUI_TLS_CERT` / `_TLS_KEY` | unset | panel-terminated TLS |
 | `PSIPHON3XUI_TLS_RELOAD_INTERVAL` | `60` | automatic certificate checks, seconds (`0` disables) |

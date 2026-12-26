@@ -18,7 +18,7 @@ Group=root
 WorkingDirectory=/
 # recovery.py is the helper saved before candidate activation. It remains
 # usable if the newly installed helper cannot parse after a power loss.
-ExecStart=/usr/bin/python3 -I /var/lib/psiphon-3x-ui-updater/recovery.py recover --boot --prefix /opt/psiphon-3x-ui --user psiphon3xui --group psiphon3xui
+ExecStart=/usr/bin/python3 -I __STATE_DIR__/recovery.py recover --boot --prefix __INSTALL_PREFIX__ --user psiphon3xui --group psiphon3xui
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
@@ -29,6 +29,6 @@ ProtectControlGroups=true
 ProtectKernelModules=true
 RestrictSUIDSGID=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-ReadWritePaths=/opt/psiphon-3x-ui /var/lib/psiphon-3x-ui-updater /run/psiphon-3x-ui-updater /etc/systemd/system /etc/polkit-1/rules.d /usr/local/libexec/psiphon-3x-ui
+ReadWritePaths=__INSTALL_PREFIX__ __STATE_DIR__ __LOCK_DIR__ /etc/systemd/system /etc/polkit-1/rules.d __LIBEXEC_DIR__
 UMask=0077
 TimeoutStartSec=180s

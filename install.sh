@@ -31,7 +31,17 @@ shopt -s inherit_errexit 2>/dev/null || true
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-INSTALL_PREFIX="/opt/psiphon-3x-ui"
+# The entire program lives inside this directory — nothing is installed
+# to any external path — everything stays inside the project directory.
+# When run from a local clone, the script's own directory IS the install prefix.
+# When run via curl|bash (no local checkout), the repo is cloned to
+# /opt/multi-location and that becomes the install prefix.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -d "${SCRIPT_DIR}/installer" && -d "${SCRIPT_DIR}/panel" ]]; then
+    INSTALL_PREFIX="${SCRIPT_DIR}"
+else
+    INSTALL_PREFIX="/opt/multi-location"
+fi
 CONFIG_DIR="${INSTALL_PREFIX}/config"
 BIN_DIR="${INSTALL_PREFIX}/bin"
 # Phase 24 Hotfix #3 (Bug: per-country tunnel unit exit 1 — binary cannot mkdir
@@ -67,8 +77,7 @@ PSIPHON3XUI_GROUP="${PSIPHON3XUI_GROUP:-psiphon3xui}"
 
 # Installer helpers live in the same dir as this entry script once it's been
 # cloned locally; for the curl|bash flow this bootstrap clones the repo first.
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INSTALLER_DIR="${SCRIPT_DIR}/installer"
+INSTALLER_DIR="${INSTALL_PREFIX}/installer"
 
 # The following are intentionally declared in the entry script and shared with
 # the sourced installer/*.sh helpers (deps, prompt, psiphon_install,
@@ -120,7 +129,7 @@ require_root() {
 acquire_install_lock() {
     # Shared with the two in-panel updater jobs. /run itself is trusted;
     # refuse a substituted parent/file before opening the lock as root.
-    local lock_dir="/run/psiphon-3x-ui-updater"
+    local lock_dir="${INSTALL_PREFIX}/run"
     local lock_path="${lock_dir}/operation.lock"
     command -v flock >/dev/null 2>&1 \
         || die "flock is required (install util-linux)."
@@ -150,9 +159,9 @@ acquire_install_lock() {
     flock -n 9 || die "Another installation or panel update is running. Wait for it to finish."
     # Never overwrite a database or environment covered by an interrupted
     # activation's rollback snapshot. Resolve it before any manual mutation.
-    local transaction="/var/lib/psiphon-3x-ui-updater/transaction.json"
+    local transaction="${INSTALL_PREFIX}/var/transaction.json"
     if [[ -e "${transaction}" || -L "${transaction}" ]]; then
-        die "An interrupted panel update needs recovery first. Run: sudo /usr/bin/python3 -I /var/lib/psiphon-3x-ui-updater/recovery.py recover --after-job"
+        die "An interrupted panel update needs recovery first. Run: sudo /usr/bin/python3 -I ${INSTALL_PREFIX}/var/recovery.py recover --after-job"
     fi
 }
 
@@ -187,15 +196,16 @@ require_ubuntu_like() {
 # Fetch the installer helpers if invoked via curl|bash (no local checkout)
 # ---------------------------------------------------------------------------
 ensure_install_dir() {
-    mkdir -p "${INSTALL_PREFIX}" "${CONFIG_DIR}" "${BIN_DIR}"
+    mkdir -p "${CONFIG_DIR}" "${BIN_DIR}" "${DATA_DIR}" "${INSTALL_PREFIX}/run" "${INSTALL_PREFIX}/var" "${INSTALL_PREFIX}/libexec" "${INSTALL_PREFIX}/sbin"
     chmod 0750 "${INSTALL_PREFIX}" 2>/dev/null || true
     : > "${LOG_FILE}" || true
     chown root:root "${LOG_FILE}" 2>/dev/null || true
 }
 
 ensure_helpers_present() {
-    # If installer/ is present alongside this script we're good. Otherwise clone.
+    # If installer/ is present in the install prefix we're good. Otherwise clone.
     if [[ -d "${INSTALLER_DIR}" ]]; then
+        SCRIPT_DIR="${INSTALL_PREFIX}"
         return 0
     fi
     info "Fetching installer modules from ${REPO_URL} at ref '${REPO_REF}' ..."
@@ -207,17 +217,12 @@ ensure_helpers_present() {
         apt-get update -qq >/dev/null 2>&1 || true
         apt-get install -y -qq git >/dev/null 2>&1 \
             || die "Failed to bootstrap git for repo fetch."
-        # A prior (failed or interrupted) curl|bash install leaves an empty
-        # or stale ${INSTALL_PREFIX}/repo-tmp behind — `git clone` then refuses
-        # to write into it (`fatal: destination path '…/repo-tmp' already exists
-        # and is not an empty directory`). Remove any stale copy BEFORE cloning
-        # (Hotfix #3 — re-installs work even after a previous installer aborted
-        # mid-clone, mirroring the same defensive cleanup psiphon_install.sh
-        # already applies to its own build scratch dir).
-        if [[ -e "${INSTALL_PREFIX}/repo-tmp" ]]; then
-            warn "Removing stale ${INSTALL_PREFIX}/repo-tmp before re-cloning …"
-            rm -rf "${INSTALL_PREFIX}/repo-tmp" \
-                || die "Could not remove stale ${INSTALL_PREFIX}/repo-tmp — delete it manually ('sudo rm -rf ${INSTALL_PREFIX}/repo-tmp') and re-run."
+        # A prior (failed or interrupted) curl|bash install may leave a partial
+        # clone behind. Remove any stale copy BEFORE cloning.
+        if [[ -d "${INSTALL_PREFIX}/.git" || -e "${INSTALL_PREFIX}/installer" ]]; then
+            warn "Install prefix ${INSTALL_PREFIX} already exists — updating in place."
+        else
+            rm -rf "${INSTALL_PREFIX}" 2>/dev/null || true
         fi
         # Clone REPO_REF. On the main branch that defaults to `main` itself —
         # the "push a commit → re-run the installer → new code" workflow.
@@ -233,10 +238,10 @@ ensure_helpers_present() {
         # PSIPHON3XUI_REPO_REF overrides the ref for testing a branch. A ref
         # that does not exist on the remote is a hard error, never a silent
         # fall back to the default branch.
-        git clone --depth 1 --branch "${REPO_REF}" "${REPO_URL}" "${INSTALL_PREFIX}/repo-tmp" \
+        git clone --depth 1 --branch "${REPO_REF}" "${REPO_URL}" "${INSTALL_PREFIX}" \
             || die "Failed to clone installer repository at ref '${REPO_REF}'. Check the ref exists (git ls-remote --tags --heads ${REPO_URL}) or override with PSIPHON3XUI_REPO_REF=<branch-or-tag>."
-        INSTALLER_DIR="${INSTALL_PREFIX}/repo-tmp/installer"
-        SCRIPT_DIR="${INSTALL_PREFIX}/repo-tmp"
+        INSTALLER_DIR="${INSTALL_PREFIX}/installer"
+        SCRIPT_DIR="${INSTALL_PREFIX}"
     else
         die "git is required to fetch installer modules. Install git or retry after cloning the repo manually."
     fi
@@ -332,13 +337,16 @@ run_uninstall() {
         /etc/systemd/system/psiphon-3x-ui-update-recover.service \
         /etc/systemd/system/psiphon-3x-ui.service.d/50-panel-update.conf
     rmdir /etc/systemd/system/psiphon-3x-ui.service.d 2>/dev/null || true
-    rm -f /usr/local/libexec/psiphon-3x-ui/update_panel.py
-    rm -f /usr/local/sbin/psiphon-3x-ui-admin
-    rm -f /usr/local/sbin/mul-loc
+    rm -f /etc/systemd/system/psiphon-3x-ui.service \
+        /etc/systemd/system/psiphon-tunnel@.service \
+        /etc/systemd/system/psiphon-cert-perms.service \
+        /etc/systemd/system/psiphon-cert-perms.timer
+    rmdir /etc/systemd/system/psiphon-tunnel@.service.d 2>/dev/null || true
+    rm -f /etc/polkit-1/rules.d/49-psiphon-3x-ui.rules 2>/dev/null || true
+    rm -f /etc/sudoers.d/49-psiphon-3x-ui 2>/dev/null || true
     # Fixed root-owned workspace includes staged source and candidate venvs.
     # Never remove the /run lock inode while this installer still holds it.
-    rm -rf /var/lib/psiphon-3x-ui-updater
-    rm -f /etc/systemd/system/psiphon-3x-ui.service
+    rm -rf "${INSTALL_PREFIX}/var" "${INSTALL_PREFIX}/libexec"
 
     # Hotfix #9: stop + remove the per-country templated tunnel unit + the
     # polkit rule that authorized the panel user to drive it. Stops any
@@ -357,9 +365,6 @@ run_uninstall() {
     systemctl stop psiphon-cert-perms.service 2>/dev/null || true
     rm -f /etc/systemd/system/psiphon-cert-perms.service \
         /etc/systemd/system/psiphon-cert-perms.timer 2>/dev/null || true
-    rm -f /usr/local/libexec/psiphon-3x-ui/cert_permissions.py
-    rmdir /usr/local/libexec/psiphon-3x-ui 2>/dev/null || true
-    rm -f /etc/polkit-1/rules.d/49-psiphon-3x-ui.rules 2>/dev/null || true
     # Phase 29 (item 3): clear the obsolete Phase-28 sudoers grant if an older
     # install left one behind. Leaving a NOPASSWD rule for a user that is about
     # to be deleted would hand `ufw allow` to any future account reusing the name.
@@ -535,7 +540,7 @@ Usage: install.sh [--uninstall]
              outbounds this panel created are removed from 3x-ui; the 3x-ui
              panel itself and everything else in it are left untouched.
 
-  The terminal management menu is installed to /usr/local/sbin/mul-loc.
+  The terminal management menu is at ${INSTALL_PREFIX}/mul-loc.
   After install, run `mul-loc` on the server for status, restart,
   password change, logs, and uninstall.
 EOF
