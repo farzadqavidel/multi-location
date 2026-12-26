@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="fa" dir="rtl" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Psiphon-3X-UI — First-run Setup Wizard</title>
+  <title>Psiphon-3X-UI — ویزارد راه‌اندازی اولیه</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
   <!-- Inter (variable) — same jsDelivr CDN family as Pico/Alpine for cache locality -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5/index.css">
@@ -51,7 +51,7 @@
     main.container > nav a { color: var(--no-text-2); text-decoration: none; font-size: .9rem;
                              transition: color .15s ease; }
     main.container > nav a:hover { color: var(--no-accent-hi); }
-    /* Logout — a real red button with a border, matching the dashboard. */
+    /* خروج — a real red button with a border, matching the dashboard. */
     .logout-btn {
       background: rgba(239,68,68,.12); border: 1px solid var(--no-err);
       color: #f87171; font-size: .8rem; font-weight: 600;
@@ -228,17 +228,17 @@
     <!-- Hotfix #10 (Bug #1): the <nav> previously lived OUTSIDE the
          <main x-data="appWizard()"> root. Alpine's @click.prevent (and
          every other Alpine directive) is only bound for elements INSIDE
-         the x-data root scope. The Logout anchor at line 56 was therefore
+         the x-data root scope. The خروج anchor at line 56 was therefore
          NEVER wired by Alpine across ANY version of this SPA. Moving the
          <nav> inside <main> is the first real logout fix here too. -->
     <nav class="container-fluid">
-      <ul><li><strong>Psiphon-3X-UI</strong> — First-run Setup Wizard</li></ul>
+      <ul><li><strong>Psiphon-3X-UI</strong> — ویزارد راه‌اندازی اولیه</li></ul>
       <ul class="panel-header-actions">
-        <li><button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark theme" title="Switch to dark theme">
+        <li><button type="button" class="theme-toggle" data-theme-toggle aria-label="تغییر به تم تیره" title="تغییر به تم تیره">
           <svg class="theme-icon theme-icon--moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.7A8.3 8.3 0 0 1 8.3 3.8 8.5 8.5 0 1 0 20.2 15.7Z"/></svg>
           <svg class="theme-icon theme-icon--sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
         </button></li>
-        <li><button class="logout-btn" @click.prevent="logout()">Logout</button></li>
+        <li><button class="logout-btn" @click.prevent="logout()">خروج</button></li>
       </ul>
     </nav>
 
@@ -257,20 +257,19 @@
       <h3 x-text="titleFor('countries')"></h3>
       <div class="warn-banner">
         <span class="warn-icon">⚠️</span>
-        <span><strong>Warning:</strong> Enabling every 7 countries requires 1 CPU core and
-          150 MB of RAM, so only enable the required countries to prevent server instability.</span>
+        <span><strong>هشدار:</strong> فعال‌سازی هر ۷ کشور نیازمند ۱ core CPU و ۱۵۰ مگابایت RAM است، بنابراین فقط کشورهای مورد نیاز را فعال کنید تا پایداری سرور برهم نخورد.</span>
       </div>
-      <p>Choose the countries to expose.</p>
+      <p>کشورهایที่จะ暴露 را انتخاب کنید.</p>
       <fieldset :disabled="busy">
         <label>
           <input type="radio" name="countryMode" value="all"
                  x-model="form.countries.mode" @change="onCountryModeChange()">
-          All countries
+          همه کشورها
         </label>
         <label>
           <input type="radio" name="countryMode" value="specific"
                  x-model="form.countries.mode" @change="onCountryModeChange()">
-          Choose countries
+          انتخاب کشورها
         </label>
       </fieldset>
 
@@ -285,70 +284,70 @@
         </template>
       </div>
       <p x-show="form.countries.mode === 'specific'">
-        <small x-text="`${form.countries.codes.length} of ${countryCatalog.length} selected`"></small>
+        <small x-text="`${form.countries.codes.length} of ${countryCatalog.length} انتخاب شد`"></small>
       </p>
 
-      <button @click.prevent="submitCountries()" :disabled="busy">Continue → ports</button>
+      <button @click.prevent="submitCountries()" :disabled="busy">ادامه → پورت‌ها</button>
     </article>
 
     <!-- ─────────────────────────  Step: ports  ───────────────────── -->
     <article x-show="state.current_step === 'ports'">
       <h3 x-text="titleFor('ports')"></h3>
-      <p>Assign internal SOCKS and public 3x-ui ports.</p>
+      <p>پورت‌های داخلی SOCKS و عمومی 3x-ui را اختصاص دهید.</p>
 
       <fieldset :disabled="busy">
         <label>
           <input type="radio" name="portAssign" value="one_per_country"
                  x-model="form.ports.assignment">
-          One socks port + one public port <em>per</em> country
-          <small>(needs N socks + N public ports — recommended for clarity)</small>
+          یک پورت socks + یک پورت عمومی <em>براب</em> هر کشور
+          <small>(نیازمند N پورت socks + N پورت عمومی — برای شفافیت پیشنهاد می‌شود)</small>
         </label>
         <label>
           <input type="radio" name="portAssign" value="shared_range"
                  x-model="form.ports.assignment">
-          Shared ranges — every country re-uses one socks+public pair
-          <small class="hint-below">(only useful if the panel is fronted by a load-balancer)</small>
+          بازه اشتراکی — هر کشور یک جفت socks+public را مجدداً استفاده می‌کند
+          <small class="hint-below">(فقط در صورتی مفید است که پنل پشت یک load-balancer قرار داشته باشد)</small>
         </label>
 
         <hr>
         <label>
           <input type="checkbox" x-model="form.ports.use_recommendation"
                  @change="onRecommendationToggle()">
-          Smart recommendation — let the panel pick free ranges for me
+          پیشنهاد هوشمند — اجازه دهید پنل بازه‌های آزاد را برای من انتخاب کند
         </label>
 
         <div class="grid" x-show="!form.ports.use_recommendation">
           <fieldset>
-            <legend>SOCKS5 range <small>(internal listeners)</small></legend>
-            <label>Start
+            <legend>بازه SOCKS5 <small>(listenerهای داخلی)</small></legend>
+            <label>شروع
               <input type="number" min="1" max="65535" x-model.number="form.ports.socks.start">
             </label>
-            <label>End
+            <label>پایان
               <input type="number" min="1" max="65535" x-model.number="form.ports.socks.end">
             </label>
           </fieldset>
           <fieldset>
-            <legend>Public range <small>(3x-ui clone inbounds)</small></legend>
-            <label>Start
+            <legend>بازه عمومی <small>(inboundهای کپی 3x-ui)</small></legend>
+            <label>شروع
               <input type="number" min="1" max="65535" x-model.number="form.ports.public.start">
             </label>
-            <label>End
+            <label>پایان
               <input type="number" min="1" max="65535" x-model.number="form.ports.public.end">
             </label>
           </fieldset>
         </div>
       </fieldset>
 
-      <button @click.prevent="submitPorts()" :disabled="busy">Apply → spawn tunnels</button>
-      <button class="secondary" @click.prevent="back()" :disabled="busy">← back</button>
+      <button @click.prevent="submitPorts()" :disabled="busy">اعمال → فعال‌سازی تونل‌ها</button>
+      <button class="secondary" @click.prevent="back()" :disabled="busy">← برگشت</button>
     </article>
 
     <!-- ─────────────────────────  Step: apply (SSE)  ─────────────── -->
     <article x-show="state.current_step === 'apply'">
       <h3 x-text="titleFor('apply')"></h3>
-      <p>Start the tunnels and wait for health checks.</p>
-      <button @click.prevent="runApply()" :disabled="busy"
-              x-text="busy ? 'Applying…' : 'Start apply (stream)'"></button>
+      <p>شروع the tunnels and wait for health checks.</p>
+      <button @click.prevent="runاعمال()" :disabled="busy"
+              x-text="busy ? 'اعمالing…' : 'شروع apply (stream)'"></button>
       <div class="progress-bar" x-show="busy"><span :style="`width: ${apply.progress}%`"></span></div>
       <pre class="log" x-show="apply.lines.length"><code>
         <template x-for="l in apply.lines" :key="l.id">
@@ -360,12 +359,12 @@
     <!-- ─────────────────────────  Step: xui_detect  ──────────────── -->
     <article x-show="state.current_step === 'xui_detect'">
       <h3 x-text="titleFor('xui_detect')"></h3>
-      <p>Check this host for 3x-ui.</p>
+      <p>این هاست را برای 3x-ui بررسی کنید.</p>
       <button @click.prevent="runXuiDetect()" :disabled="busy"
-              x-text="busy ? 'Probing…' : 'Detect 3x-ui'"></button>
+              x-text="busy ? 'در حال بررسی…' : 'بازیافت 3x-ui'"></button>
 
       <details x-show="state.step_data?.xui_detect" style="margin-top:1rem">
-        <summary>Last detection result</summary>
+        <summary>نتیجه‌ی آخر بررسی</summary>
         <pre x-text="JSON.stringify(state.step_data?.xui_detect || {}, null, 2)"></pre>
       </details>
     </article>
@@ -373,32 +372,32 @@
     <!-- ─────────────────────────  Step: xui_creds  ───────────────── -->
     <article x-show="state.current_step === 'xui_creds'">
       <h3 x-text="titleFor('xui_creds')"></h3>
-      <p>Connect the panel to 3x-ui.</p>
+      <p>پنل را به 3x-ui متصل کنید.</p>
       <fieldset :disabled="busy">
-        <label>Base URL
+        <label>آدرس پایه
           <input type="text" x-model="form.xui_creds.base_url"
                  placeholder="http://127.0.0.1:2053/panel/">
         </label>
-        <label>Username
+        <label>نام کاربری
           <input type="text" x-model="form.xui_creds.username" placeholder="admin">
         </label>
-        <label>Password
+        <label>رمزعبور
           <input type="password" x-model="form.xui_creds.password" placeholder="password">
         </label>
       </fieldset>
-      <button @click.prevent="submitXuiCreds()" :disabled="busy">Verify login → pick template</button>
-      <button class="secondary" @click.prevent="back()" :disabled="busy">← back</button>
+      <button @click.prevent="submitXuiCreds()" :disabled="busy">بررسی ورود → انتخاب قالب</button>
+      <button class="secondary" @click.prevent="back()" :disabled="busy">← برگشت</button>
     </article>
 
     <!-- ─────────────────────────  Step: template  ───────────────── -->
     <article x-show="state.current_step === 'template'">
       <h3 x-text="titleFor('template')"></h3>
-      <p>Choose the inbound to clone.</p>
+      <p>inbound مورد نظر برای کپی را انتخاب کنید.</p>
       <button @click.prevent="loadInbounds()" :disabled="busy"
-              x-text="busy ? 'Loading…' : 'Refresh inbound list'"></button>
+              x-text="busy ? 'در حال بارگذاری…' : 'تازه‌سازی لیست inbound'"></button>
 
       <table class="inbounds" x-show="inbounds.length" style="margin-top:.5rem">
-        <thead><tr><th></th><th>ID</th><th>Remark</th><th>Port</th><th>Protocol</th><th>Tag</th></tr></thead>
+        <thead><tr><th></th><th>شناسه</th><th>remark</th><th>پورت</th><th>پروتکل</th><th>tag</th></tr></thead>
         <tbody>
           <template x-for="ib in inbounds" :key="ib.id">
             <tr>
@@ -412,20 +411,20 @@
           </template>
         </tbody>
       </table>
-      <p x-show="!inbounds.length && !busy"><small>No inbounds loaded yet — click "Refresh inbound list" above.</small></p>
+      <p x-show="!inbounds.length && !busy"><small>No inbounds loaded yet — click "تازه‌سازی لیست inbound" above.</small></p>
 
-      <button @click.prevent="submitCloneTemplate()" :disabled="busy || !form.template.template_inbound_id">
-        Confirm template → clone
+      <button @click.prevent="submitکپیTemplate()" :disabled="busy || !form.template.template_inbound_id">
+        تأیید قالب → کپی
       </button>
-      <button class="secondary" @click.prevent="back()" :disabled="busy">← back</button>
+      <button class="secondary" @click.prevent="back()" :disabled="busy">← برگشت</button>
     </article>
 
     <!-- ─────────────────────────  Step: clone (SSE)  ────────────── -->
     <article x-show="state.current_step === 'clone'">
       <h3 x-text="titleFor('clone')"></h3>
-      <p>Create one inbound per country.</p>
-      <button @click.prevent="runClone()" :disabled="busy"
-              x-text="busy ? 'Cloning…' : 'Start clone (stream)'"></button>
+      <p>یک inbound برای هر کشور ایجاد کنید.</p>
+      <button @click.prevent="runکپی()" :disabled="busy"
+              x-text="busy ? 'در حال کپی…' : 'شروع clone (stream)'"></button>
       <div class="progress-bar" x-show="busy"><span :style="`width: ${clone.progress}%`"></span></div>
       <pre class="log" x-show="clone.lines.length"><code>
         <template x-for="l in clone.lines" :key="l.id">
@@ -437,8 +436,8 @@
     <!-- ─────────────────────────  Step: done  ───────────────────── -->
     <article x-show="state.current_step === 'done' || state.is_completed">
       <h3 x-text="titleFor('done')"></h3>
-      <p>Setup is complete. Manage your tunnels from the dashboard.</p>
-      <button @click.prevent="goToDashboard()">Open the Management Dashboard →</button>
+      <p>راه‌اندازی کامل شد. تونل‌های خود را از داشبورد مدیریت کنید.</p>
+      <button @click.prevent="goToDashboard()">باز کردن پنل مدیریت →</button>
     </article>
 
     <!-- ───────────  Resource warning modal (page-load gate)  ────────
@@ -447,22 +446,22 @@
          dismiss — the confirm button is the only way through. -->
     <div class="modal-backdrop" x-show="warnModal.open" x-cloak>
       <article class="modal-card">
-        <h4>⚠️ Resource warning</h4>
-        <p><strong>Warning:</strong> <span x-text="resourceWarningText()"></span></p>
+        <h4>⚠️ هشدار منابع</h4>
+        <p><strong>هشدار:</strong> <span x-text="resourceWarningText()"></span></p>
         <div class="modal-actions">
-          <button @click.prevent="acceptWarning()">I understand — continue</button>
+          <button @click.prevent="acceptWarning()">متوجه شدم — ادامه</button>
         </div>
       </article>
     </div>
     <!-- Version and update controls stay together at the bottom of the page. -->
     <div class="panel-version-controls">
-      <a class="version-badge" href="https://github.com/DonMonro/psiphon-3x-ui" target="_blank" rel="noopener">
+      <a class="version-badge" href="https://github.com/farzadqavidel/multi-location" target="_blank" rel="noopener">
         <!-- GitHub mark (official octocat path, simplified) -->
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
         <span>v1.2.2</span>
       </a>
       <button type="button" class="panel-update-btn" data-update-trigger
-              aria-controls="update-notification" aria-expanded="false">Check for Updates</button>
+              aria-controls="update-notification" aria-expanded="false">بررسی به‌روزرسانی</button>
     </div>
     <!-- Keep fixed overlays outside the controls' backdrop filter so they use the viewport. -->
     <div data-panel-updates></div>
@@ -485,14 +484,14 @@
       */
     function appWizard() {
       const STEP_TITLES = {
-        countries:  "Specify countries",
-        ports:      "Port ranges",
-        apply:      "Apply",
-        xui_detect: "Detect 3x-ui",
-        xui_creds:  "3x-ui credentials",
-        template:   "Pick the template inbound",
-        clone:      "Clone",
-        done:       "Done",
+        countries:  "تعیین کشورها",
+        ports:      "بازه‌های پورت",
+        apply:      "اعمال",
+        xui_detect: "بازیافت 3x-ui",
+        xui_creds:  "اطلاعات اعتبار 3x-ui",
+        template:   "انتخاب inbound قالب",
+        clone:      "کپی",
+        done:       "تمام",
       };
 
       return {
@@ -505,7 +504,7 @@
         busy: false,
 
         // Resource-warning confirmation gate: the modal auto-opens on page
-        // load (init) and must be dismissed with "I understand — continue"
+        // load (init) and must be dismissed with "متوجه شدم — ادامه"
         // (acceptWarning) before the operator can use the wizard.
         warnModal: { open: false },
 
@@ -572,8 +571,8 @@
         async init() {
           // Keep the shared controller optional for standalone inline-script tests.
           if (window.PanelUpdates && this.$el) window.PanelUpdates.mount(this, this.$el, [
-            "submitCountries", "submitPorts", "runApply", "runXuiDetect",
-            "submitXuiCreds", "loadInbounds", "submitCloneTemplate", "runClone", "back",
+            "submitCountries", "submitPorts", "runاعمال", "runXuiDetect",
+            "submitXuiCreds", "loadInbounds", "submitکپیTemplate", "runکپی", "back",
           ]);
           // If the wizard is already done, GET /api/wizard returns is_completed=true
           // and we render the DONE panel. We never auto-advance: every POST is
@@ -607,7 +606,7 @@
               this.state.step_index = 0;
             }
           } catch (e) {
-            this.notify(`failed to load wizard state: ${e.message}`, "err");
+            this.notify(`بارگذاری وضعیت ویزارد ناموفق بود: ${e.message}`, "err");
           }
         },
 
@@ -657,7 +656,7 @@
             this.countryCatalog = (body.countries || []).slice().sort(
               (a, b) => a.name.localeCompare(b.name));
           } catch (e) {
-            this.notify(`failed to load country catalog: ${e.message}`, "err");
+            this.notify(`بارگذاری فهرست کشورها ناموفق بود: ${e.message}`, "err");
           }
         },
 
@@ -669,9 +668,9 @@
         // (no outside-click / Escape / Cancel bypass). The same sentence is
         // repeated as a static banner at the top of step 1.
         resourceWarningText() {
-          return "Enabling every 7 countries requires 1 CPU core and 150 MB " +
-                 "of RAM, so only enable the required countries to prevent " +
-                 "server instability.";
+          return "فعال‌سازی هر ۷ کشور نیازمند ۱ core CPU و ۱۵۰ مگابایت " +
+                 "RAM است، بنابراین فقط کشورهای مورد نیاز را فعال کنید تا " +
+                 "پایداری سرور برهم نخورد.";
         },
 
         // Modal confirm → close the popup so the operator can start step 1.
@@ -682,7 +681,7 @@
         // POST /api/wizard/countries
         async submitCountries() {
           if (this.form.countries.mode === "specific" && !this.form.countries.codes.length) {
-            this.notify("select at least one country first", "err");
+            this.notify("ابتدا حداقل یک کشور را انتخاب کنید", "err");
             return;
           }
           this.busy = true;
@@ -699,13 +698,13 @@
             if (r.status === 401) { this.redirectLogin(); return; }
             if (!r.ok) {
               const detail = (await this._safeJson(r)).detail || r.status;
-              this.notify(`countries step failed: ${detail}`, "err");
+              this.notify(`مرحله کشورها ناموفق بود: ${detail}`, "err");
               return;
             }
             this.state = await r.json();
             this.hydrateFormFromState();
-            this.notify(`countries chosen — ${body.mode === "all" ? "all" : body.codes.length}`);
-          } catch (e) { this.notify(`network error: ${e.message}`, "err"); }
+            this.notify(`کشورها انتخاب شد — ${body.mode === "all" ? "all" : body.codes.length}`);
+          } catch (e) { this.notify(`خطای شبکه: ${e.message}`, "err"); }
           finally { this.busy = false; }
         },
 
@@ -728,18 +727,18 @@
             if (r.status === 401) { this.redirectLogin(); return; }
             if (!r.ok) {
               const detail = (await this._safeJson(r)).detail || r.status;
-              this.notify(`ports step failed: ${detail}`, "err");
+              this.notify(`مرحله پورت‌ها ناموفق بود: ${detail}`, "err");
               return;
             }
             this.state = await r.json();
             this.hydrateFormFromState();
-            this.notify("port ranges verified");
-          } catch (e) { this.notify(`network error: ${e.message}`, "err"); }
+            this.notify("بازه‌های پورت تأیید شد");
+          } catch (e) { this.notify(`خطای شبکه: ${e.message}`, "err"); }
           finally { this.busy = false; }
         },
 
         // POST /api/wizard/apply — SSE stream
-        async runApply() {
+        async runاعمال() {
           this.busy = true;
           this.apply = { progress: 0, lines: [] };
           try {
@@ -750,13 +749,13 @@
             if (r.status === 401) { this.redirectLogin(); return; }
             if (!r.ok || !r.body) {
               const detail = (await this._safeJson(r)).detail || r.status;
-              this.notify(`apply step failed: ${detail}`, "err");
+              this.notify(`مرحله اعمال ناموفق بود: ${detail}`, "err");
               return;
             }
             await this._drainSSE(r, this.apply, "apply");
             // Final summary flips current_step to xui_detect on the server.
             await this.refreshState();
-          } catch (e) { this.notify(`network error: ${e.message}`, "err"); }
+          } catch (e) { this.notify(`خطای شبکه: ${e.message}`, "err"); }
           finally { this.busy = false; }
         },
 
@@ -772,20 +771,20 @@
             if (r.status === 401) { this.redirectLogin(); return; }
             if (!r.ok) {
               const detail = (await this._safeJson(r)).detail || r.status;
-              this.notify(`xui-detect failed: ${detail}`, "err");
+              this.notify(`بازیافت 3x-ui ناموفق بود: ${detail}`, "err");
               return;
             }
             const body = await r.json();
             this.state = body;
             this.hydrateFormFromState();
-            // Pre-fill the next step's base_url with the detected value if any.
+            // Pre-fill the next step's base_url with the بررسی شد value if any.
             const det = body.detect || {};
-            if (det.detected && det.base_url) this.form.xui_creds.base_url = det.base_url;
-            this.notify(det.detected
-                        ? `3x-ui detected at ${det.base_url}`
-                        : "no 3x-ui detected — type creds manually on the next step",
-                        det.detected ? "ok" : "warn");
-          } catch (e) { this.notify(`network error: ${e.message}`, "err"); }
+            if (det.بررسی شد && det.base_url) this.form.xui_creds.base_url = det.base_url;
+            this.notify(det.بررسی شد
+                        ? `3x-ui در ${det.base_url}`
+                        : "3x-ui بررسی نشد — اطلاعات اعتبار را دستی در مرحله بعد وارد کنید",
+                        det.بررسی شد ? "ok" : "warn");
+          } catch (e) { this.notify(`خطای شبکه: ${e.message}`, "err"); }
           finally { this.busy = false; }
         },
 
@@ -799,7 +798,7 @@
               password: this.form.xui_creds.password,
             };
             if (!body.base_url || !body.username || !body.password) {
-              this.notify("all three fields (base_url, username, password) are required", "err");
+              this.notify("همه سه فیلد (base_url، نام کاربری، رمزعبور) الزامی است", "err");
               return;
             }
             const r = await this._mutatingFetch("/api/wizard/xui-creds", {
@@ -811,15 +810,15 @@
             if (r.status === 401) { this.redirectLogin(); return; }
             if (!r.ok) {
               const detail = (await this._safeJson(r)).detail || r.status;
-              this.notify(`xui-creds step failed: ${detail}`, "err");
+              this.notify(`مرحله اطلاعات اعتبار 3x-ui ناموفق بود: ${detail}`, "err");
               return;
             }
             this.state = await r.json();
             this.hydrateFormFromState();
             // Auto-load inbounds right away so the next-step UX is snappy.
             await this.loadInbounds();
-            this.notify("3x-ui login verified — credentials cached");
-          } catch (e) { this.notify(`network error: ${e.message}`, "err"); }
+            this.notify("ورود 3x-ui تأیید شد — اطلاعات اعتبار ذخیره شد");
+          } catch (e) { this.notify(`خطای شبکه: ${e.message}`, "err"); }
           finally { this.busy = false; }
         },
 
@@ -830,23 +829,23 @@
             if (r.status === 401) { this.redirectLogin(); return; }
             if (!r.ok) {
               const detail = (await this._safeJson(r)).detail || r.status;
-              this.notify(`inbound list failed: ${detail}`, "err");
+              this.notify(`لیست inbound ناموفق بود: ${detail}`, "err");
               this.inbounds = [];
               return;
             }
             const body = await r.json();
             this.inbounds = body.inbounds || [];
-            if (!this.inbounds.length) this.notify("3x-ui has no inbounds to clone", "warn");
-          } catch (e) { this.notify(`network error: ${e.message}`, "err"); }
+            if (!this.inbounds.length) this.notify("3x-ui inbound برای کپی ندارد", "warn");
+          } catch (e) { this.notify(`خطای شبکه: ${e.message}`, "err"); }
         },
 
         // POST /api/wizard/clone-template
-        async submitCloneTemplate() {
+        async submitکپیTemplate() {
           this.busy = true;
           try {
             const tid = Number(this.form.template.template_inbound_id);
             if (!Number.isInteger(tid) || tid < 1) {
-              this.notify("pick one inbound from the list first", "err");
+              this.notify("ابتدا یک inbound از لیست انتخاب کنید", "err");
               return;
             }
             const r = await this._mutatingFetch("/api/wizard/clone-template", {
@@ -858,18 +857,18 @@
             if (r.status === 401) { this.redirectLogin(); return; }
             if (!r.ok) {
               const detail = (await this._safeJson(r)).detail || r.status;
-              this.notify(`clone-template step failed: ${detail}`, "err");
+              this.notify(`مرحله قالب کپی ناموفق بود: ${detail}`, "err");
               return;
             }
             this.state = await r.json();
             this.hydrateFormFromState();
-            this.notify(`template inbound #${tid} selected`);
-          } catch (e) { this.notify(`network error: ${e.message}`, "err"); }
+            this.notify(`inbound قالب #${tid} انتخاب شد`);
+          } catch (e) { this.notify(`خطای شبکه: ${e.message}`, "err"); }
           finally { this.busy = false; }
         },
 
         // POST /api/wizard/clone — SSE stream
-        async runClone() {
+        async runکپی() {
           this.busy = true;
           this.clone = { progress: 0, lines: [] };
           try {
@@ -879,17 +878,17 @@
             if (r.status === 401) { this.redirectLogin(); return; }
             if (!r.ok || !r.body) {
               const detail = (await this._safeJson(r)).detail || r.status;
-              this.notify(`clone step failed: ${detail}`, "err");
+              this.notify(`مرحله کپی ناموقد بود: ${detail}`, "err");
               return;
             }
             await this._drainSSE(r, this.clone, "clone");
             // Final summary flips wizard_completed=True server-side.
             await this.refreshState();
             if (this.state.is_completed || this.state.current_step === "done") {
-              this.notify("wizard complete — redirecting to dashboard…", "ok");
+              this.notify("ویزارد کامل شد — در حال هدایت به داشبورد…", "ok");
               setTimeout(() => this.goToDashboard(), 1500);
             }
-          } catch (e) { this.notify(`network error: ${e.message}`, "err"); }
+          } catch (e) { this.notify(`خطای شبکه: ${e.message}`, "err"); }
           finally { this.busy = false; }
         },
 
@@ -973,7 +972,7 @@
             if (r.status === 401) { this.redirectLogin(); return; }
             if (r.status === 409) {
               const err = await this._safeJson(r);
-              this.notify(err.detail || "cannot step back from this step", "warn");
+              this.notify(err.detail || "امکان برگشت از این مرحله وجود ندارد", "warn");
               return;
             }
             if (!r.ok) {
@@ -984,7 +983,7 @@
             // the snapshot, rehydrates form fields from any previously-stored
             // step_data, and the SPA re-renders the matching step article.
             await this.refreshState();
-          } catch (e) { this.notify(`network error: ${e.message}`, "err"); }
+          } catch (e) { this.notify(`خطای شبکه: ${e.message}`, "err"); }
           finally { this.busy = false; }
         },
 
@@ -993,7 +992,7 @@
 
         logout() {
           // FIRE-AND-FORGET logout — Hotfix #6 (Bug #5v3). The operator
-          // reported "clicking Logout does nothing — the URL does not
+          // reported "clicking خروج does nothing — the URL does not
           // change at all". Previous-handler root cause: the handler was
           // `async` and `await`ed `fetch("/auth/logout", {keepalive:true})`
           // BEFORE calling `window.location.replace()`. If the fetch

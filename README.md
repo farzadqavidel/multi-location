@@ -69,8 +69,8 @@ without code changes.
 ## Install
 
 ```bash
-sudo bash <(curl -sL https://raw.githubusercontent.com/DonMonro/psiphon-3x-ui/main/install.sh) \
-  || sudo bash <(wget -qO- https://raw.githubusercontent.com/DonMonro/psiphon-3x-ui/main/install.sh)
+sudo bash <(curl -sL https://raw.githubusercontent.com/farzadqavidel/multi-location/main/install.sh) \
+  || sudo bash <(wget -qO- https://raw.githubusercontent.com/farzadqavidel/multi-location/main/install.sh)
 ```
 
 The installer:
@@ -137,7 +137,7 @@ for requirements and the one-time installer step for older deployments.
 ### Uninstall
 
 ```bash
-sudo bash <(curl -sL https://raw.githubusercontent.com/DonMonro/psiphon-3x-ui/main/install.sh) --uninstall
+sudo bash <(curl -sL https://raw.githubusercontent.com/farzadqavidel/multi-location/main/install.sh) --uninstall
 ```
 
 Type `yes` to confirm. This removes the panel service, the install prefix, and —

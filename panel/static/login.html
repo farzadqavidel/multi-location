@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="fa" dir="rtl" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Psiphon-3X-UI — Sign in</title>
+  <title>Psiphon-3X-UI — ورود</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
   <!-- Inter (variable) — same jsDelivr CDN family as Pico/Alpine for cache locality -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5/index.css">
@@ -60,7 +60,7 @@
     .login-card input::placeholder { color: rgba(154,163,178,.6); }
     .login-card input:focus { border-color: var(--no-accent-hi); box-shadow: 0 0 0 3px var(--no-accent-soft); outline: none; }
 
-    /* Password field with inline show/hide eye toggle (mirrors dashboard).
+    /* رمزعبور field with inline show/hide eye toggle (mirrors dashboard).
        Pinned to the input's own 2.75rem box (top:0 + height) — the wrapper
        is a line box around an inline-block input, a few px taller than the
        input (descender slack below), and a button centred on the wrapper
@@ -189,22 +189,22 @@
 </head>
 <body>
   <main class="container" x-data="appLogin()" x-init="probeSession()" x-cloak>
-    <section class="login-visual" aria-label="Psiphon 3X UI overview">
+    <section class="login-visual" aria-label="نصب Psiphon 3X UI">
       <div class="login-brand">
         <span class="login-brand-mark">P</span>
-        <span class="login-brand-copy"><strong>Psiphon-3X-UI</strong><small>NETWORK CONTROL PLANE</small></span>
+        <span class="login-brand-copy"><strong>Psiphon-3X-UI</strong><small> طرح کنترل شبکه</small></span>
       </div>
       <div class="login-intro">
-        <p class="eyebrow">Secure egress, clearly managed</p>
-        <h2>Every tunnel, one calm view.</h2>
+        <p class="eyebrow">خروجی امن، مدیریت‌شده</p>
+        <h2>هر تونل، یک نمایش آرام.</h2>
       </div>
     </section>
     <article class="login-card">
       <div class="branding">
         <span class="badge">Psiphon-3X-UI</span>
       </div>
-      <h1>Sign in</h1>
-      <p class="sub">Use the admin credentials from install.</p>
+      <h1>ورود</h1>
+      <p class="sub">با اطلاعات کاربری مدیر از زمان نصب وارد شوید.</p>
 
       <!-- Inline error / status banner -->
       <template x-if="toast.text">
@@ -212,12 +212,12 @@
       </template>
 
       <form @submit.prevent="submit()" autocomplete="on">
-        <label for="user">Username</label>
+        <label for="user">نام کاربری</label>
         <input id="user" name="user" type="text" autocomplete="username"
                x-model="form.user" required autofocus
                :disabled="busy" placeholder="admin">
 
-        <label for="password" style="margin-top:.75rem">Password</label>
+        <label for="password" style="margin-top:.75rem">رمزعبور</label>
         <span class="pw-wrap">
           <input id="password" name="password" type="password" autocomplete="current-password"
                  x-model="form.password" required
@@ -225,19 +225,19 @@
                  :type="form.reveal ? 'text' : 'password'">
           <button type="button" class="pw-eye" @click="form.reveal = !form.reveal"
                   :aria-pressed="form.reveal"
-                  :title="form.reveal ? 'Hide password' : 'Show password'"
-                  aria-label="Toggle password visibility"
+                  :title="form.reveal ? 'پنهان‌سازی رمزعبور' : 'نمایش رمزعبور'"
+                  aria-label="تغییر نمایش رمزعبور"
                   x-text="form.reveal ? '🙈' : '👁'"></button>
         </span>
 
         <button type="submit" :disabled="busy" :aria-busy="busy">
-          <span x-show="!busy">Sign in</span>
-          <span x-show="busy">Signing in…</span>
+          <span x-show="!busy">ورود</span>
+          <span x-show="busy">در حال ورود…</span>
         </button>
       </form>
       <button type="button" class="recovery-trigger" x-ref="recoveryTrigger"
               @click="openRecovery()" aria-haspopup="dialog"
-              aria-controls="login-recovery" :aria-expanded="recoveryOpen">Can’t sign in?</button>
+              aria-controls="login-recovery" :aria-expanded="recoveryOpen">ورود نمی‌شود؟</button>
     </article>
 
     <dialog id="login-recovery" class="login-recovery-dialog" x-ref="recoveryDialog"
@@ -245,42 +245,39 @@
             @click="closeRecoveryBackdrop($event)" @close="onRecoveryClosed()">
       <article>
         <div class="recovery-heading">
-          <h2 id="recovery-title">Recover panel access</h2>
+          <h2 id="recovery-title">بازیابی دسترسی به پنل</h2>
           <button type="button" class="recovery-close" @click="closeRecovery()"
-                  aria-label="Close recovery help" autofocus><span aria-hidden="true">×</span></button>
+                  aria-label="بستن راه‌حل بازیابی" autofocus><span aria-hidden="true">×</span></button>
         </div>
-        <p id="recovery-help">Connect to the <strong>Linux server hosting this panel</strong> over SSH
-          or through your hosting provider’s console. Run the appropriate command below with
-          <strong>sudo or root access</strong>. If someone else manages the server, ask them to help.</p>
-        <p>Enter the new password privately in the terminal, then return here to sign in.
-          A password reset signs out existing panel sessions.</p>
-        <p class="recovery-note">If a command is not found, ask the server administrator to run the current installer once.</p>
+        <p id="recovery-help">به <strong>سرور لینوکس میزبان این پنل</strong> از طریق SSH یا کنسول ارائه‌دهنده میزبانی شما متصل شوید. دستور مناسب را زیر با <strong>دسترسی sudo یا ریشه</strong> اجرا کنید. اگر دیگری سرور را مدیریت می‌کند، از او بخواهید کمک کند.</p>
+        <p>رمزعبور جدید را به‌صورت محرمانه در ترمینال وارد کنید، سپس برای ورود به اینجا برمی‌گردید. تغییر رمزعبور، جلسات موجود پنل را پایان می‌دهد.</p>
+        <p class="recovery-note">اگر دستور یافت نشد، از مدیر سرور بخواهید installer فعلی را یک بار اجرا کند.</p>
         <div class="recovery-command-list" aria-label="Server recovery commands">
-          <h3>Run on your server</h3>
-          <p class="recovery-note">For the last command, replace <code>new-admin</code> with your desired username.</p>
+          <h3>در سرور خود اجرا کنید</h3>
+          <p class="recovery-note">برای دستور آخر، <code>new-admin</code> را با نام کاربری مورد نظر خود جایگزین کنید.</p>
           <p class="recovery-feedback" role="status" aria-live="polite" x-text="recoveryMessage"></p>
           <div class="recovery-command">
-            <h4>Forgot your username?</h4>
+            <h4>نام کاربری خود را فراموش کرده‌اید؟</h4>
             <div class="recovery-command-row">
               <code x-ref="usernameCommand">sudo psiphon-3x-ui-admin show-username</code>
               <button type="button" class="recovery-copy"
-                      @click="copyRecoveryCommand($refs.usernameCommand)" aria-label="Copy username lookup command">Copy</button>
+                      @click="copyRecoveryCommand($refs.usernameCommand)" aria-label="کپی username lookup command">کپی</button>
             </div>
           </div>
           <div class="recovery-command">
-            <h4>Forgot your password?</h4>
+            <h4>رمزعبور خود را فراموش کرده‌اید؟</h4>
             <div class="recovery-command-row">
               <code x-ref="passwordCommand">sudo psiphon-3x-ui-admin reset-password</code>
               <button type="button" class="recovery-copy"
-                      @click="copyRecoveryCommand($refs.passwordCommand)" aria-label="Copy password reset command">Copy</button>
+                      @click="copyRecoveryCommand($refs.passwordCommand)" aria-label="کپی password reset command">کپی</button>
             </div>
           </div>
           <div class="recovery-command">
-            <h4>Forgot both?</h4>
+            <h4>هر دو را فراموش کرده‌اید؟</h4>
             <div class="recovery-command-row">
               <code x-ref="credentialsCommand">sudo psiphon-3x-ui-admin reset-password --username new-admin</code>
               <button type="button" class="recovery-copy"
-                      @click="copyRecoveryCommand($refs.credentialsCommand)" aria-label="Copy username and password reset command">Copy</button>
+                      @click="copyRecoveryCommand($refs.credentialsCommand)" aria-label="کپی username and password reset command">کپی</button>
             </div>
           </div>
         </div>
@@ -289,11 +286,11 @@
   </main>
 
   <!-- Version badge — bottom-left on every screen (also in wizard/dashboard) -->
-  <button type="button" class="theme-toggle theme-toggle--login" data-theme-toggle aria-label="Switch to dark theme" title="Switch to dark theme">
+  <button type="button" class="theme-toggle theme-toggle--login" data-theme-toggle aria-label="تغییر به تم تیره" title="تغییر به تم تیره">
     <svg class="theme-icon theme-icon--moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.7A8.3 8.3 0 0 1 8.3 3.8 8.5 8.5 0 1 0 20.2 15.7Z"/></svg>
     <svg class="theme-icon theme-icon--sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
   </button>
-  <a class="version-badge" href="https://github.com/DonMonro/psiphon-3x-ui" target="_blank" rel="noopener">
+  <a class="version-badge" href="https://github.com/farzadqavidel/multi-location" target="_blank" rel="noopener">
     <!-- GitHub mark (official octocat path, simplified) -->
     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
     <span>v1.2.2</span>
@@ -336,7 +333,7 @@
           const command = element.textContent.trim();
           try {
             await navigator.clipboard.writeText(command);
-            this.recoveryMessage = "Command copied. Run it on your server.";
+            this.recoveryMessage = "دستور کپی شد. آن را در سرور خود اجرا کنید.";
             return;
           } catch (_) { /* HTTP panels may not have access to the Clipboard API. */ }
           try {
@@ -346,11 +343,11 @@
             selection.removeAllRanges();
             selection.addRange(range);
             if (document.execCommand("copy")) {
-              this.recoveryMessage = "Command copied. Run it on your server.";
+              this.recoveryMessage = "دستور کپی شد. آن را در سرور خود اجرا کنید.";
               return;
             }
           } catch (_) { /* Leave the visible command available for manual copying. */ }
-          this.recoveryMessage = "Select the command and copy it to your server terminal.";
+          this.recoveryMessage = "دستور را انتخاب و در ترمینال سرور خود کپی کنید.";
         },
 
         /** If a valid session cookie is already present, jump straight to the
@@ -407,7 +404,7 @@
                                      password: this.form.password })
             });
             if (r.status === 204) {
-              await this._redirectAfterLogin("Signed in — redirecting…");
+              await this._redirectAfterLogin("ورود موفق — در حال هدایت…");
               return;
             }
             // Try to surface the FastAPI {"detail": "..."} message verbatim.
@@ -415,14 +412,14 @@
             try { detail = (await r.json()).detail || ""; } catch (_) { /* non-JSON body */ }
             if (!detail) {
               detail = ({
-                "401": "invalid username or password",
-                "429": "too many login attempts — wait a minute and try again",
-                "503": "panel not initialised — run the installer first",
+                "401": "نام کاربری یا رمزعبور اشتباه است",
+                "429": "تلاش‌های ورود بیش از حد است — یک دقیقه صبر و دوباره تلاش کنید",
+                "503": "پنل پیش‌تر راه‌اندازی نشده — ابتدا installer را اجرا کنید",
               }[String(r.status)]) || ("unexpected status " + r.status + " from /auth/login");
             }
             this.banner(detail, r.status === 429 ? "warn" : "err");
           } catch (e) {
-            this.banner("network error — could not reach the panel. " +
+            this.banner("خطای شبکه — نمی‌توان به پنل دسترسی یافت. " +
                         "Check the URL/port/browser TLS exception.", "err");
           } finally {
             this.busy = false;

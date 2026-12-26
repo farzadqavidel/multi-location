@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-REPOSITORY = "DonMonro/psiphon-3x-ui"
+REPOSITORY = "farzadqavidel/multi-location"
 DEFAULT_PREFIX = "/opt/psiphon-3x-ui"
 DEFAULT_ACCOUNT = "psiphon3xui"
 STATE = Path("/var/lib/psiphon-3x-ui-updater")

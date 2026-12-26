@@ -31,9 +31,9 @@ from . import __version__, get_build_revision
 from .config import Settings, get_settings
 
 _log = logging.getLogger(__name__)
-REPOSITORY_API = "https://api.github.com/repos/DonMonro/psiphon-3x-ui"
+REPOSITORY_API = "https://api.github.com/repos/farzadqavidel/multi-location"
 MAIN_URL = f"{REPOSITORY_API}/commits/main"
-SOURCE_URL = "https://raw.githubusercontent.com/DonMonro/psiphon-3x-ui"
+SOURCE_URL = "https://raw.githubusercontent.com/farzadqavidel/multi-location"
 HELPER_PATH = Path("/usr/local/libexec/psiphon-3x-ui/update_panel.py")
 UNIT_DIR = Path("/etc/systemd/system")
 SYSTEMCTL = "/usr/bin/systemctl"
