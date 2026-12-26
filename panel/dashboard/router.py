@@ -112,23 +112,17 @@ router = APIRouter()
 
 
 def _require_wizard_completed(db: Session) -> Settings:
-    """Return the singleton Settings row, 503 if missing, 409 if wizard unfinished.
+    """Return the singleton Settings row, 503 if missing.
 
-    The dashboard surface is only reachable after the wizard has completed
-    (``Settings.wizard_completed == True``). If the operator hits a dashboard
-    endpoint before then, surface a structured 409 so the front-end can
-    redirect to the wizard.
+    The wizard has been removed — the dashboard is the sole management surface.
+    This helper now only guards against a missing Settings row (panel not
+    initialised) and returns the settings directly.
     """
     settings = db.get(Settings, {"id": 1})
     if settings is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="panel not initialised — run the installer or panel.seed first.",
-        )
-    if not settings.wizard_completed:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="wizard has not completed yet — finish the setup wizard first.",
         )
     return settings
 

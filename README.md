@@ -93,8 +93,8 @@ inbound ports yourself.
 
 ### Upgrading
 
-Use the **Check for Updates** button below the version at the bottom of the dashboard or
-setup wizard. It checks for a new build, downloads it when available, and opens
+Use the **Check for Updates** button below the version at the bottom of the dashboard.
+It checks for a new build, downloads it when available, and opens
 an **Install update** dialog. If the panel is current, the control shows green
 **Up to date** for 3 seconds; available updates use yellow.
 Choose **Later** to keep the download for another time. Installation starts only
@@ -185,20 +185,19 @@ every screen.
 
 ## First run
 
-Log in at `http://<SERVER_IP>:<PORT>` to enter a seven-step wizard:
+Log in at `http://<SERVER_IP>:<PORT>` to open the management dashboard directly.
 
-| Step | What happens |
-| ---- | ------------ |
-| 1. Countries | Pick the egress regions to enable. |
-| 2. Ports | Accept the recommended SOCKS and public port ranges, or set your own. Already-listening ports and collisions with the panel port are rejected. |
-| 3. Apply | Server-sent-events stream: write each country's config, start its systemd unit, probe its SOCKS5 listener. |
-| 4. Detect 3x-ui | Auto-probe the local 3x-ui panel, or paste its URL. |
-| 5. Credentials | Verify a real login against the 3x-ui API. The password is encrypted at rest. |
-| 6. Template | List existing inbounds and choose one to clone. |
-| 7. Clone | SSE stream: clone the template once per country and bind the Xray routing. A mid-run failure rolls back the clones already made. |
+The dashboard shows all available countries. To enable a country:
 
-Finishing the wizard unlocks the management dashboard; the wizard does not
-reappear.
+1. Open the **Countries** section.
+2. Click **Enable** on the country you want. If it has no port assignment yet,
+   the panel prompts for a SOCKS port and public port (smart defaults are
+   recommended automatically).
+3. To route the country's traffic through 3x-ui, connect to 3x-ui first in the
+   **3x-UI** section (base URL + API token), then pick an inbound to clone
+   when enabling the country.
+
+No setup wizard — everything is managed from the dashboard.
 
 ---
 
@@ -230,16 +229,11 @@ the code at `/docs` and are authoritative.
 | GET | `/api/i18n/{locale}` | translation bundle (`en` ships today) |
 | POST | `/auth/login` · `/auth/logout` | set / clear session + CSRF cookies (204) |
 | GET | `/auth/csrf` | mint or refresh the CSRF cookie |
-| GET | `/api/me` | current user + `wizard_completed` |
+| GET | `/api/me` | current user |
 | GET | `/api/updates` | cached update status, available build, and installation result |
 | POST | `/api/updates/check` | check now and download a new build when available |
 | POST | `/api/updates/download` | download the offered revision |
 | POST | `/api/updates/install` | install the ready job with explicit confirmation |
-| GET | `/api/wizard` | current step + step data |
-| POST | `/api/wizard/countries` · `/ports` · `/xui-detect` · `/xui-creds` · `/clone-template` | wizard steps 1, 2, 4, 5, 6 |
-| POST | `/api/wizard/apply` · `/clone` | wizard steps 3 and 7 (SSE) |
-| POST | `/api/wizard/back` | return to the previous step |
-| GET | `/api/wizard/inbounds` | list 3x-ui inbounds |
 | GET | `/api/dashboard/countries` | country cards |
 | PATCH · DELETE | `/api/dashboard/countries/{code}` | enable/disable · teardown |
 | POST | `/api/dashboard/countries/{code}/_ping` · `_reclone` · `_ports` | latency probe · re-clone inbound · change ports |

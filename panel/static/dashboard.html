@@ -580,7 +580,7 @@
                     </label>
                     <small x-show="!ports.enable_inbounds.length">
                       Fetching inbounds… — if the list stays empty your 3x-ui credentials
-                      have not been cached yet; run the wizard's creds step.
+                      have not been cached yet; set them in the 3x-UI section.
                     </small>
                   </fieldset>
                   <footer>
@@ -604,7 +604,7 @@
                     </label>
                     <small x-show="!reclone.inbounds.length">
                       Fetching inbounds… — if the list stays empty your 3x-ui credentials
-                      have not been cached yet; run the wizard's creds step.
+                      have not been cached yet; set them in the 3x-UI section.
                     </small>
                     <small>The existing clone is deleted and replaced. The tunnel unit
                       re-applies after the swap.</small>
@@ -1081,7 +1081,7 @@
           try {
             const r = await fetch("/api/dashboard/system-metrics", {cache: "no-store"});
             if (r.status === 401) { window.location.href = "/login"; return; }
-            if (r.status === 409) { window.location.href = "/wizard"; return; }
+            if (r.status === 409) { this.notify("Panel not initialised — run the installer.", "err"); return; }
             if (!r.ok) throw new Error(`GET /api/dashboard/system-metrics -> ${r.status}`);
             this.systemMetrics = await r.json();
           } catch (_) {
@@ -1149,11 +1149,9 @@
           try {
             const r = await fetch("/api/dashboard/countries");
             if (r.status === 401) { window.location.href = "/login"; return; }
-            // 409 == wizard not completed yet. The dashboard surface is
-            // post-wizard only (see panel.dashboard.router).
-            // _require_wizard_completed) — bounce the operator to the wizard
+            // 409 == panel not initialised
             // SPA so they can finish the first-run setup.
-            if (r.status === 409) { window.location.href = "/wizard"; return; }
+            if (r.status === 409) { this.notify("Panel not initialised — run the installer.", "err"); return; }
             if (!r.ok) throw new Error(`GET /api/dashboard/countries → ${r.status}`);
             const body = await r.json();
             // Strict alphabetical order by country name (locale-aware, so
@@ -1182,7 +1180,7 @@
         // operator can dismiss to bail out without cloning.
         async _fetchInbounds() {
           try {
-            const r = await fetch("/api/wizard/inbounds");
+            const r = await fetch("/api/dashboard/xui/inbounds");
             if (!r.ok) return [];
             const body = await r.json();
             return body.inbounds || [];
@@ -1773,7 +1771,7 @@
           try {
             const r = await fetch("/api/dashboard/xui/status", {cache: "no-store"});
             if (r.status === 401) { window.location.href = "/login"; return; }
-            if (r.status === 409) { window.location.href = "/wizard"; return; }
+            if (r.status === 409) { this.notify("Panel not initialised — run the installer.", "err"); return; }
             if (!r.ok) throw new Error(`GET /api/dashboard/xui/status -> ${r.status}`);
             this.xui.status = await r.json();
             if (this.xui.status.configured && !this.xui.creds.stored) {
@@ -1995,9 +1993,8 @@
         },
 
         logout() {
-          // FIRE-AND-FORGET logout — Hotfix #6 (Bug #5v3). Mirror of the
-          // wizard.html logout() pattern — see the long docblock there
-          // for the full rationale. Operator symptom: "clicking Logout
+          // FIRE-AND-FORGET logout — Hotfix #6 (Bug #5v3).
+          // Operator symptom: "clicking Logout
           // does nothing — URL doesn't change". Root cause: the previous
           // `async logout()` AWAITED `fetch("/auth/logout", {keepalive})`
           // BEFORE calling `window.location.replace()`. If the fetch

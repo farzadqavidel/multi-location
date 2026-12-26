@@ -160,7 +160,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     panel_port=args.port,
                     admin_user=args.user,
                     admin_pass_hash=pass_hash,
-                    wizard_completed=False,
+                    wizard_completed=True,
                 )
             )
             print("[seed] inserted new Settings(id=1) row", file=sys.stderr)
@@ -168,7 +168,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             existing.panel_port = args.port
             existing.admin_user = args.user
             existing.admin_pass_hash = pass_hash
-            existing.wizard_completed = bool(existing.wizard_completed)  # preserve existing
+            existing.wizard_completed = True  # wizard removed — always complete
             print("[seed] upserted existing Settings(id=1) row", file=sys.stderr)
         revoke_admin_sessions(session)
         session.commit()

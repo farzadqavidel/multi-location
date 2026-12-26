@@ -288,7 +288,7 @@
     </dialog>
   </main>
 
-  <!-- Version badge — bottom-left on every screen (also in wizard/dashboard) -->
+  <!-- Version badge — bottom-left on every screen -->
   <button type="button" class="theme-toggle theme-toggle--login" data-theme-toggle aria-label="Switch to dark theme" title="Switch to dark theme">
     <svg class="theme-icon theme-icon--moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.7A8.3 8.3 0 0 1 8.3 3.8 8.5 8.5 0 1 0 20.2 15.7Z"/></svg>
     <svg class="theme-icon theme-icon--sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
@@ -353,36 +353,20 @@
           this.recoveryMessage = "Select the command and copy it to your server terminal.";
         },
 
-        /** If a valid session cookie is already present, jump straight to the
-          * app the operator belongs on: ``/wizard`` before the first-run
-          * setup is done, ``/dashboard`` afterward (see
-          * ``panel.dashboard.router._require_wizard_completed`` for the 409
-          * gate). */
+        /** If a valid session cookie is already present, jump straight to
+          * the dashboard (the wizard has been removed). */
         async probeSession() {
           try {
             const r = await fetch("/api/me", { credentials: "same-origin" });
             if (!r.ok) return;
-            const body = await r.json();
-            const target = body.wizard_completed ? "/dashboard" : "/wizard";
-            window.location.replace(target);
+            window.location.replace("/dashboard");
           } catch (_) { /* no-op — show the login form */ }
         },
 
-        /** Common post-login redirector: probe ``GET /api/me`` and dispatch
-          * to ``/wizard`` or ``/dashboard`` based on ``wizard_completed``.
-          * Falls back to ``/dashboard`` if the probe fails (the wizard
-          * itself 409-redirects an authenticated user back to ``/wizard``
-          * when needed, so even a wrong guess auto-corrects on arrival). */
+        /** Common post-login redirector: go straight to the dashboard
+          * (the wizard has been removed). */
         async _redirectAfterLogin(okBanner) {
           if (okBanner) this.banner(okBanner, "ok");
-          try {
-            const r = await fetch("/api/me", { credentials: "same-origin" });
-            if (r.ok) {
-              const body = await r.json();
-              window.location.replace(body.wizard_completed ? "/dashboard" : "/wizard");
-              return;
-            }
-          } catch (_) { /* fall through */ }
           window.location.replace("/dashboard");
         },
 

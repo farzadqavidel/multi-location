@@ -1,11 +1,10 @@
 """FastAPI application entrypoint.
 
 Phase 3: real login (bcrypt verify → signed session cookie), ``GET /api/me`` to
-check auth and wizard status, and ``POST /auth/logout`` to clear the session.
-Wizard routers land in :mod:`panel.wizard.router`.
+check auth status, and ``POST /auth/logout`` to clear the session.
 
 The lifespan calls :func:`panel.db.init_db` on boot which makes it safe to
-cold-start on a fresh server before the wizard has run.
+cold-start on a fresh server.
 """
 
 from __future__ import annotations
@@ -46,7 +45,7 @@ from .db import get_db, init_db
 from .models import Settings
 from .update_router import UpdateMaintenanceMiddleware
 from .update_router import router as update_router
-from .wizard.router import router as wizard_router
+
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -100,7 +99,7 @@ app.add_middleware(UpdateMaintenanceMiddleware)
 # ---------------------------------------------------------------------------
 @app.get("/api/health", tags=["meta"])
 def health() -> dict:
-    """Liveness probe used by systemd and the wizard's preflight check."""
+    """Liveness probe used by systemd."""
     return {"status": "ok", "version": app.version, "revision": get_build_revision()}
 
 
@@ -209,24 +208,22 @@ def me(
     user: Annotated[dict, Depends(get_current_user)],
     db: Session = Depends(get_db),  # noqa: B008  FastAPI idiom
 ) -> dict:
-    """Return the current admin's identity + wizard status.
+    """Return the current admin's identity.
 
     401 if not authenticated. The front-end uses this on page-load to decide
-    whether to redirect to ``/login`` or ``/wizard``. CSRF tokens are issued
+    whether to redirect to ``/login`` or ``/dashboard``. CSRF tokens are issued
     by login or ``GET /auth/csrf``; this read does not rotate cookies.
     """
-    settings = db.get(Settings, {"id": 1})
-    wizard_completed = bool(settings.wizard_completed) if settings else False
     return {
         "user": user["sub"],
-        "wizard_completed": wizard_completed,
+        "wizard_completed": True,  # wizard removed — always complete
     }
 
 
 # ---------------------------------------------------------------------------
 # CSRF (Phase 7) — signed double-submit cookie. The SPA echoes the live
 # cookie and can recover a missing or expired token through /auth/csrf.
-# Auth and wizard-stream exemptions below retain their existing behavior.
+# Auth endpoints exempted from CSRF below.
 # ---------------------------------------------------------------------------
 @app.get("/auth/csrf", tags=["auth"])
 def get_csrf(
@@ -255,8 +252,6 @@ _csrf_exempt_prefixes = (
     "/auth/logout",
     "/auth/csrf",
     "/api/csrf",
-    "/api/wizard/apply",  # SSE — opened via fetch but documented as no custom header
-    "/api/wizard/clone",  # SSE — same reason
 )
 _csrf_methods = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -299,16 +294,8 @@ async def csrf_guard(request: Request, call_next):
     return await call_next(request)
 
 
-# ---------------------------------------------------------------------------
-# Wizard (mounted from panel/wizard/router.py — Phase 3)
-# ---------------------------------------------------------------------------
-app.include_router(wizard_router, prefix="/api/wizard", tags=["wizard"])
-
-
-# Dashboard (mounted from panel/dashboard/router.py — Phase 6). The dashboard
-# surface is only reachable after Settings.wizard_completed == True; the router
-# enforces that gate per-request via _require_wizard_completed.
-# ---------------------------------------------------------------------------
+# Dashboard (mounted from panel/dashboard/router.py — Phase 6).
+# The wizard has been removed — the dashboard is the sole management surface.
 app.include_router(dashboard_router, prefix="/api/dashboard", tags=["dashboard"])
 
 # 3x-UI manager (legacy bash.sh option-9 "Panel 3x-ui Integration" ported to
@@ -322,7 +309,7 @@ app.include_router(update_router, prefix="/api/updates", tags=["updates"])
 
 # ---------------------------------------------------------------------------
 # i18n (Phase 7) — ship the English bundle to the SPA. The front-end uses
-# the bundle to translate the dashboard/wizard shell client-side; the panel
+# the bundle to translate the dashboard shell client-side; the panel
 # server stays English-only in v1.
 # ---------------------------------------------------------------------------
 @app.get("/api/i18n/{locale}", tags=["meta"])
@@ -366,13 +353,10 @@ def root_redirect() -> RedirectResponse:
 
 @app.get("/dashboard", include_in_schema=False)
 def dashboard_html():
-    """Serve the management-dashboard SPA shell after the wizard has completed.
+    """Serve the management-dashboard SPA shell.
 
     The page is a single self-contained HTML file with Alpine.js + Pico.css
-    pulled from CDN; it calls ``/api/dashboard/*`` for state. The router-level
-    gate isn't repeated here because the SPA itself redirects to ``/wizard``
-    when ``GET /api/dashboard/countries`` returns 409 (wizard not completed)
-    rather than rendering its dashboard chrome.
+    pulled from CDN; it calls ``/api/dashboard/*`` for state.
     """
     from fastapi.responses import FileResponse
 
@@ -388,44 +372,6 @@ def dashboard_html():
         STATIC_DIR / "dashboard.html",
         media_type="text/html",
         headers={"Cache-Control": "no-store"},
-    )
-
-
-@app.get("/wizard", include_in_schema=False)
-def wizard_html():
-    """Serve the first-run setup wizard SPA shell.
-
-    The page is a self-contained Alpine.js + Pico.css SPA that drives every
-    ``POST /api/wizard/<step>`` endpoint (countries → ports → apply →
-    xui-detect → xui-creds → inbounds → template → clone). On terminal
-    success the ``POST /api/wizard/clone`` SSE handler flips
-    ``Settings.wizard_completed`` to True and the wizard SPA redirects the
-    operator to ``/dashboard``.
-
-    This route is intentionally *not* gated by ``_require_wizard_completed`` —
-    the whole point of the wizard is to BE the route an operator uses before
-    ``wizard_completed=True``. ``login.html`` probes ``GET /api/me`` after a
-    successful login and redirects here when ``wizard_completed == false``,
-    and ``dashboard.html`` redirects here on a 409 from
-    ``GET /api/dashboard/countries``.
-    """
-    from fastapi.responses import FileResponse
-
-    candidate = STATIC_DIR / "wizard.html"
-    if candidate.is_file():
-        # Hotfix #5 (Bug #5v2): no-store so the wizard SPA is re-fetched after
-        # any wheel reinstall; see dashboard_html() for the rationale.
-        return FileResponse(
-            candidate,
-            media_type="text/html",
-            headers={"Cache-Control": "no-store"},
-        )
-    # Should never happen — ``panel/static/wizard.html`` ships in the wheel
-    # (see ``[tool.setuptools.package-data]`` in pyproject.toml) — but fall
-    # back to a JSON hint rather than crash if the asset is missing.
-    return JSONResponse(
-        {"detail": "wizard SPA shell not bundled — POST /api/wizard/* directly"},
-        status_code=404,
     )
 
 
