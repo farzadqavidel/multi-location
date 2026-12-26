@@ -1,0 +1,1691 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Psiphon-3X-UI — Management Dashboard</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <!-- Inter (variable) — same jsDelivr CDN family as Pico/Alpine for cache locality -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5/index.css">
+  <link rel="stylesheet" href="/static/updates.css?v=5">
+  <style>
+    /* ── Night-Ops theme — design tokens ───────────────────────── */
+    :root {
+      --no-bg: #0B0E14;
+      --no-bg-2: #10141C;
+      --no-surface: #151A22;
+      --no-surface-2: #1A1F29;
+      --no-input: #20242B;
+      --no-hairline: rgba(255,255,255,.08);
+      --no-hairline-2: rgba(255,255,255,.16);
+      --no-accent: #2563EB;
+      --no-accent-hi: #3B82F6;
+      --no-accent-soft: rgba(37,99,235,.22);
+      --no-glow: rgba(37,99,235,.35);
+      --no-text: #F2F5F9;
+      --no-text-2: #9AA3B2;
+      --no-ok: #22C55E;
+      --no-err: #EF4444;
+      --no-warn: #F59E0B;
+      --no-console: #0A0D12;
+      --no-radius-card: 16px;
+      --no-radius-ctl: 8px;
+      --no-radius-pill: 999px;
+      /* Rebrand Pico's default cyan accent to the Night-Ops blue so native
+         checkbox/radio fills, focus rings and links match the theme. */
+      --pico-primary: var(--no-accent-hi);
+      --pico-primary-background: var(--no-accent);
+      --pico-primary-border: var(--no-accent);
+      --pico-primary-focus: var(--no-accent-soft);
+      --pico-primary-hover: var(--no-accent-hi);
+      --pico-primary-hover-background: var(--no-accent-hi);
+      --pico-primary-hover-border: var(--no-accent-hi);
+    }
+
+    /* Slightly reduce the overall scale — Pico is rem-based, so lowering the
+       root font-size scales every component proportionally. */
+    html { font-size: 16.5px; }
+
+    body {
+      background: linear-gradient(180deg, var(--no-bg) 0%, var(--no-bg-2) 100%);
+      background-attachment: fixed;
+      color: var(--no-text);
+      font-family: "Inter Variable", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      letter-spacing: .01em;
+    }
+
+    /* ── Header nav ──────────────────────────────────────────── */
+    main.container > nav {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: .9rem .25rem; margin-bottom: 1.5rem;
+      border-bottom: 1px solid var(--no-hairline);
+    }
+    main.container > nav ul { margin: 0; }
+    main.container > nav strong {
+      color: var(--no-accent-hi); letter-spacing: .14em; text-transform: uppercase;
+      font-size: .95rem; position: relative; padding-bottom: .3rem;
+    }
+    /* Brand underline bar (mirrors the login card's branding mark) */
+    main.container > nav strong::after {
+      content: ""; position: absolute; left: 0; bottom: 0;
+      width: 28px; height: 3px; border-radius: var(--no-radius-pill);
+      background: var(--no-accent);
+    }
+    main.container > nav a { color: var(--no-text-2); text-decoration: none; font-size: .9rem;
+                             transition: color .15s ease; }
+    main.container > nav a:hover { color: var(--no-accent-hi); }
+    /* Logout — a real red button with a border (was a plain text anchor). */
+    .logout-btn {
+      background: rgba(239,68,68,.12); border: 1px solid var(--no-err);
+      color: #f87171; font-size: .8rem; font-weight: 600;
+      padding: .35rem .9rem; margin: 0; letter-spacing: .02em;
+    }
+    .logout-btn:hover:not([disabled]) {
+      background: var(--no-err); border-color: var(--no-err); color: #fff;
+      box-shadow: 0 4px 16px rgba(239,68,68,.35);
+    }
+
+    /* ── Sidebar layout ──────────────────────────────────────── */
+    [x-cloak] { display: none !important; }
+    .layout { display: flex; gap: 1.5rem; align-items: flex-start; }
+    .sidebar {
+      flex: 0 0 13.5rem; position: sticky; top: 1rem;
+      background: linear-gradient(180deg, var(--no-surface-2), var(--no-surface));
+      border: 1px solid var(--no-hairline); border-radius: var(--no-radius-card);
+      padding: .8rem; box-shadow: 0 12px 32px rgba(0,0,0,.25);
+    }
+    .sidebar-nav { display: flex; flex-direction: column; gap: .25rem; }
+    .sidebar-nav button {
+      width: 100%; text-align: left; background: transparent;
+      border: 1px solid transparent; border-radius: var(--no-radius-ctl);
+      color: var(--no-text-2); font-size: .9rem; font-weight: 600;
+      padding: .6rem .8rem; margin: 0; letter-spacing: .01em;
+    }
+    .sidebar-nav button:hover:not([disabled]) {
+      background: rgba(37,99,235,.08); color: var(--no-text); box-shadow: none;
+    }
+    .sidebar-nav button.active {
+      background: rgba(37,99,235,.12); border-color: rgba(59,130,246,.35);
+      color: var(--no-accent-hi);
+    }
+    .content { flex: 1; min-width: 0; }
+
+    /* ── Section cards ───────────────────────────────────────── */
+    .card {
+      background: linear-gradient(180deg, var(--no-surface-2), var(--no-surface));
+      border: 1px solid var(--no-hairline);
+      border-radius: var(--no-radius-card);
+      padding: 1.25rem 1.5rem; margin-bottom: 1.25rem;
+      box-shadow: 0 12px 32px rgba(0,0,0,.25);
+      /* The 9-column countries table is nowrap and can exceed the (now
+         sidebar-narrowed) content column — scroll it inside the card at
+         every width instead of pushing the page wider. */
+      overflow-x: auto;
+    }
+    .card-head { display: flex; align-items: baseline; gap: .5rem; margin-bottom: 1rem; }
+    .card-head h3 { margin: 0; font-weight: 700; color: var(--no-text); font-size: 1.15rem; }
+    .card small { color: var(--no-text-2); }
+    .card p { color: var(--no-text-2); line-height: 1.55; }
+
+    /* ── Countries table ─────────────────────────────────────── */
+    /* Serve bundled flag images so a separate CDN outage cannot leave gaps.
+       Country codes and names remain visible if an image is unavailable. */
+    .country-flag {
+      width: 1.5rem; height: 1rem; object-fit: cover; border-radius: 3px;
+      margin-right: .45rem; vertical-align: -0.15em;
+      box-shadow: 0 0 0 1px var(--no-hairline);
+    }
+    /* Status badges — pills per the Night-Ops design language */
+    .healthy-badge {
+      color: var(--no-ok); font-weight: 600; font-size: .75rem;
+      display: inline-flex; align-items: center; gap: .35rem;
+      padding: .15rem .6rem; border-radius: var(--no-radius-pill);
+      background: rgba(34,197,94,.10); border: 1px solid rgba(34,197,94,.25);
+    }
+    .healthy-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%;
+                             background: var(--no-ok); box-shadow: 0 0 8px rgba(34,197,94,.6); }
+    .unhealthy-badge {
+      color: #f87171; font-weight: 600; font-size: .75rem;
+      display: inline-flex; align-items: center; gap: .35rem;
+      padding: .15rem .6rem; border-radius: var(--no-radius-pill);
+      background: rgba(239,68,68,.10); border: 1px solid rgba(239,68,68,.25);
+    }
+    .unhealthy-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%;
+                               background: #f87171; }
+    .inactive-badge {
+      color: var(--no-text-2); font-size: .75rem;
+      display: inline-flex; align-items: center; gap: .35rem;
+      padding: .15rem .6rem; border-radius: var(--no-radius-pill);
+      background: rgba(255,255,255,.03); border: 1px solid var(--no-hairline);
+    }
+    .busy { opacity: .55; pointer-events: none; }
+    /* Hotfix #8 (Bug #c): Pico.css v2 ships its own `.grid` utility that sets
+       `display: grid`, which when applied to a <table class="grid"> collapses
+       native table row/column semantics (no zebra, no borders, columns drifting
+       out of alignment). Plain <table> already gets Pico's native table styling,
+       so we drop the class. Keep a tight cell padding override scoped to this
+       table by ID so the actions column stays compact. */
+    table#countries { width: 100%; border-collapse: collapse; }
+    table#countries th {
+      color: var(--no-text-2); font-size: .78rem; font-weight: 600;
+      text-transform: uppercase; letter-spacing: .08em;
+      border-bottom: 1px solid var(--no-hairline);
+    }
+    table#countries th, table#countries td { padding: .6rem .55rem; white-space: nowrap; }
+    table#countries td { border-bottom: 1px solid rgba(255,255,255,.05); font-size: .95rem; }
+    table#countries tbody tr { transition: background .12s ease; }
+    table#countries tbody tr:hover { background: rgba(37,99,235,.08); }
+    table#countries td[data-col="name"] { white-space: normal; }
+    table#countries td[data-col="actions"] { white-space: normal; }
+    table#countries button { margin: .1rem .15rem; }
+    /* Actions-cell buttons are dense (4 per row) — keep them compact. */
+    table#countries td[data-col="actions"] button {
+      font-size: .8rem; padding: .3rem .6rem; letter-spacing: .01em;
+    }
+    table#countries code {
+      background: var(--no-input); border: 1px solid var(--no-hairline);
+      border-radius: 6px; padding: .1rem .35rem; color: var(--no-accent-hi); font-size: .85em;
+    }
+
+    /* ── Forms & controls ────────────────────────────────────── */
+    label { color: var(--no-text); font-size: .875rem; font-weight: 600; }
+    input[type="text"], input[type="password"], input[type="number"], select {
+      background: var(--no-input); border: 1px solid var(--no-hairline);
+      border-radius: var(--no-radius-ctl); color: var(--no-text);
+      /* Standard sign-in-card width — keeps text boxes from stretching to
+         the full width of the (now full-bleed) panel. */
+      max-width: 22rem;
+      height: 2.75rem; padding: 0 .9rem;
+      transition: border-color .15s ease, box-shadow .15s ease;
+    }
+    input::placeholder { color: rgba(154,163,178,.55); }
+    input:focus, select:focus { border-color: var(--no-accent-hi);
+                                box-shadow: 0 0 0 3px var(--no-accent-soft); outline: none; }
+    input[type="checkbox"] { accent-color: var(--no-accent); }
+    input[type="file"] { color: var(--no-text-2); }
+    input[type="file"]::file-selector-button {
+      background: var(--no-surface-2); border: 1px solid var(--no-hairline);
+      border-radius: var(--no-radius-ctl); color: var(--no-text);
+      padding: .4rem .9rem; margin-right: .75rem; cursor: pointer;
+      transition: background .15s ease, border-color .15s ease;
+    }
+    input[type="file"]::file-selector-button:hover {
+      background: var(--no-input); border-color: var(--no-hairline-2);
+    }
+    fieldset { border: 1px solid var(--no-hairline); border-radius: 12px;
+               background: rgba(255,255,255,.015); }
+    .username-fields > label > input { display: block; }
+    /* Password fields with an inline show/hide eye toggle: the button is
+       absolutely positioned INSIDE the input's right edge, so the input gets
+       matching right padding to keep the masked text clear of the icon.
+       The button is pinned to the INPUT's own box (top:0 + the input's
+       2.75rem height), NOT stretched over the wrapper: the wrapper is a line
+       box around an inline-block input, so it is a few px TALLER than the
+       input (descender slack below) — a button centred on the wrapper
+       therefore sat visibly low against the input it overlaps. Keep the
+       height here in sync with the input height rule above. */
+    .pw-wrap { position: relative; display: block; max-width: 22rem; }
+    .pw-wrap input { width: 100%; max-width: none; padding-right: 2.75rem; }
+    .pw-eye {
+      position: absolute; top: 0; right: 0;
+      width: 2.75rem; height: 2.75rem; padding: 0; margin: 0;
+      background: transparent; border: none; cursor: pointer;
+      font-size: 1rem; line-height: 1;
+      display: inline-flex; align-items: center; justify-content: center;
+      border-radius: 0 var(--no-radius-ctl) var(--no-radius-ctl) 0;
+    }
+    .pw-eye:hover:not([disabled]) { background: var(--no-input); box-shadow: none; }
+    .pw-mismatch { color: var(--no-err); font-size: .8rem; margin: .35rem 0 0; font-weight: 600; }
+    small { color: var(--no-text-2); }
+    hr { border-color: var(--no-hairline); opacity: 1; }
+    code { background: var(--no-input); border: 1px solid var(--no-hairline);
+           border-radius: 6px; padding: .1rem .35rem; color: var(--no-accent-hi); font-size: .85em; }
+
+    button {
+      background: var(--no-accent); border: 1px solid transparent;
+      border-radius: var(--no-radius-ctl); color: #fff; font-weight: 600;
+      padding: .55rem 1.1rem; letter-spacing: .02em;
+      transition: background .15s ease, box-shadow .15s ease, border-color .15s ease;
+    }
+    button:hover:not([disabled]) { background: var(--no-accent-hi); box-shadow: 0 6px 20px var(--no-glow); }
+    button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--no-accent-soft); }
+    button.secondary, button.outline, button.outline.secondary {
+      background: var(--no-surface-2); border: 1px solid var(--no-hairline); color: var(--no-text);
+    }
+    button.secondary:hover:not([disabled]),
+    button.outline:hover:not([disabled]),
+    button.outline.secondary:hover:not([disabled]) {
+      background: var(--no-input); border-color: rgba(59,130,246,.45);
+      color: var(--no-accent-hi); box-shadow: none;
+    }
+    button.danger { background: var(--no-err); border-color: var(--no-err); }
+    button.danger:hover:not([disabled]) {
+      background: #DC2626; border-color: #DC2626; box-shadow: 0 6px 20px rgba(239,68,68,.35);
+    }
+    button.danger:focus-visible { box-shadow: 0 0 0 3px rgba(239,68,68,.35); }
+    button[disabled] { opacity: .5; pointer-events: none; }
+
+    /* ── Inline per-country editor row ─────────────────────────
+       The ports / enable / reclone / logs editors no longer stack as cards
+       at the bottom of the list: each country's <tbody> carries a hidden
+       editor row that expands directly beneath the clicked country. The
+       card is deliberately slightly smaller than the full panel width. */
+    table#countries tr.row-editor > td {
+      padding: .15rem .55rem .9rem; white-space: normal;
+      border-bottom: 1px solid var(--no-hairline);
+    }
+    .row-editor article {
+      max-width: 46rem; margin: 0;
+      background: linear-gradient(180deg, var(--no-surface-2), var(--no-surface));
+      border: 1px solid rgba(59,130,246,.35);
+      border-left: 3px solid var(--no-accent-hi);
+      border-radius: 12px;
+      padding: 1.1rem 1.3rem;
+      box-shadow: 0 8px 24px rgba(0,0,0,.35);
+    }
+    /* The logs editor is the one panel that legitimately wants more room:
+       Psiphon log lines are long JSON, so give its article extra width (and
+       let the console inside it size to the article, not to the nowrap table
+       cell, which the pre's unwrapped text would otherwise stretch). */
+    .row-editor article.logs-article {
+      max-width: 54rem;
+      /* Anchor the table-cell shrink-wrap: the cell is nowrap, so without an
+         explicit width the article would hug the log text and the text would
+         push the whole row wider than the frame. */
+      width: 54rem;
+    }
+    .row-editor article.logs-article pre.log { max-width: 100%; }
+    .row-editor article > header strong { color: var(--no-text); font-size: 1rem; font-weight: 700; }
+    .row-editor article > footer { display: flex; gap: .6rem; justify-content: flex-end; margin-top: .75rem; }
+    .row-editor fieldset { margin-bottom: .4rem; }
+    /* Nested settings cards (rotate password / change panel port) */
+    .card > article {
+      background: var(--no-surface); border: 1px solid var(--no-hairline);
+      border-radius: 12px; padding: 1.1rem 1.3rem; margin-bottom: 1rem;
+      box-shadow: none;
+    }
+    /* …but the fieldset around the settings inputs is NOT its own box: the
+       article above is the only frame (the "inner light-gray box" that had
+       to go was this fieldset, not the article). Scoped to the settings
+       articles so the per-country row-editor fieldsets, which live deeper
+       inside the Countries card, keep their box. */
+    .card > article > fieldset {
+      border: 0; border-radius: 0; background: transparent;
+    }
+    .card > article > header strong { color: var(--no-text); }
+
+    /* ── Log consoles ────────────────────────────────────────── */
+    pre.log { max-height: 24rem; overflow: auto; background: var(--no-console); color: #D7DEE8;
+              padding: .85rem 1rem; border: 1px solid var(--no-hairline);
+              border-radius: var(--no-radius-ctl); font-size: .8rem;
+              /* Long Psiphon JSON lines must wrap inside the console instead
+                 of widening the (nowrap) table cell and spilling past the
+                 article's right border. `overflow-wrap: anywhere` also shrinks
+                 the pre's intrinsic min-content width, which is what auto
+                 table layout uses to size the cell — without it the console
+                 text still stretches the row. */
+              white-space: pre-wrap; overflow-wrap: anywhere; }
+    .card > pre { background: var(--no-console); border: 1px solid var(--no-hairline);
+                  border-radius: var(--no-radius-ctl); color: #D7DEE8;
+                  font-size: .78rem; padding: .75rem .9rem; }
+
+    /* -- Dashboard overview --------------------------------------------- */
+    .dashboard-grid {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: .8rem; margin-bottom: 1.25rem;
+    }
+    .dashboard-head { justify-content: space-between; align-items: center; }
+    .dashboard-head button { margin: 0; padding: .35rem .7rem; font-size: .8rem; }
+    .dashboard-stat {
+      min-width: 0; padding: 1rem 1.1rem; margin: 0;
+      background: rgba(255,255,255,.025); border: 1px solid var(--no-hairline);
+      border-radius: 12px;
+    }
+    .dashboard-stat small { display: block; text-transform: uppercase;
+      letter-spacing: .08em; font-size: .7rem; font-weight: 700; }
+    .dashboard-stat strong { display: block; margin-top: .25rem;
+      color: var(--no-text); font-size: 1.8rem; line-height: 1.1; }
+    .dashboard-stat p { margin: .45rem 0 0; font-size: .78rem; }
+    .dashboard-stat.ok strong { color: var(--no-ok); }
+    .dashboard-stat.warn strong { color: var(--no-warn); }
+    .dashboard-stat.info strong { color: var(--no-accent-hi); }
+    .resource-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .8rem; margin: 0 0 1rem; }
+    .resource-card { min-width: 0; margin: 0; padding: .95rem 1.05rem; background: rgba(255,255,255,.025); border: 1px solid var(--no-hairline); border-radius: 12px; }
+    .resource-card header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; }
+    .resource-card header small { color: var(--no-text-2); font-size: .72rem; font-weight: 700; text-transform: uppercase; }
+    .resource-card strong { color: var(--resource-color, var(--no-ok)); font-size: 1.55rem; line-height: 1.1; }
+    .resource-card p { margin: .45rem 0 0; color: var(--no-text-2); font-size: .75rem; overflow-wrap: anywhere; }
+    .resource-meter { height: .38rem; overflow: hidden; border-radius: 999px; background: rgba(255,255,255,.1); }
+    .resource-meter span { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--resource-color, var(--no-ok)); transition: width .3s ease, background-color .3s ease; }
+    .resource-unavailable { color: var(--no-text-2) !important; }
+    .resource-inline { display: flex; align-items: center; gap: .35rem; color: var(--no-text-2); font-size: .68rem; white-space: nowrap; }
+    .resource-inline .resource-value { color: var(--resource-color, var(--no-ok)); font-weight: 700; font-variant-numeric: tabular-nums; }
+    @media (max-width: 900px) {
+      .dashboard-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .resource-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 480px) {
+      .dashboard-grid { grid-template-columns: 1fr; }
+      .resource-grid { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 900px) {
+      /* Sidebar collapses into a horizontal pill row above the content.
+         align-items must flip back to stretch: flex-start (set above so the
+         desktop sidebar hugs its content) would let the content column size
+         to the table's min-content width and overflow the page. */
+      .layout { flex-direction: column; align-items: stretch; gap: 1rem; }
+      .sidebar { position: static; width: 100%; flex: none; }
+      .sidebar-nav { flex-direction: row; flex-wrap: wrap; }
+      .sidebar-nav button { width: auto; }
+    }
+    @media (max-width: 640px) {
+      .card { padding: 1rem 1.1rem; }
+      .content > article { padding: 1.1rem 1.1rem; }
+      .card > article { padding: .9rem 1rem; }
+    }
+  </style>
+  <link rel="stylesheet" href="/static/modern.css?v=7">
+  <script defer src="/static/theme.js?v=3"></script>
+</head>
+<body>
+  <main class="container dashboard-shell" x-data="appDashboard()">
+    <!-- Hotfix #10 (Bug #1 / logout 8th time): the <nav> previously lived
+         OUTSIDE the <main x-data="appDashboard()"> root. Alpine's
+         @click.prevent (and every other Alpine directive) is only bound for
+         elements INSIDE the x-data root scope. The Logout anchor at line ~56
+         was therefore NEVER wired by Alpine across ANY version of this SPA.
+         All previous logout "hotfixes" (#3/#4/#5v3/#5v4/#6/#7/#8/#9) edited
+         JS the browser never invoked. Moving the <nav> inside <main> is the
+         first and only real logout fix. -->
+    <nav class="container-fluid">
+      <ul><li><strong>Psiphon-3X-UI</strong><span class="panel-status" :class="'panel-status--' + panelStatus.tone" :title="panelStatus.message" :aria-label="panelStatus.message" role="status" tabindex="0"><span class="status-dot" aria-hidden="true"></span><span class="sr-only" x-text="panelStatus.label"></span></span><span class="panel-page-name">Management Dashboard</span></li></ul>
+      <ul class="panel-header-actions">
+        <li><button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark theme" title="Switch to dark theme">
+          <svg class="theme-icon theme-icon--moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.7A8.3 8.3 0 0 1 8.3 3.8 8.5 8.5 0 1 0 20.2 15.7Z"/></svg>
+          <svg class="theme-icon theme-icon--sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
+        </button></li>
+        <li><button class="logout-btn" @click.prevent="logout()">Logout</button></li>
+      </ul>
+    </nav>
+
+    <div class="layout">
+      <!-- -----------------------------------------------------------------
+           Side menu — replaces the old <details> drop-down sections. Each
+           item switches the content column to the matching section card.
+      ------------------------------------------------------------------ -->
+      <aside class="sidebar">
+        <nav class="sidebar-nav">
+          <button :class="{ active: section === 'dashboard' }"
+                  @click="section = 'dashboard'">Dashboard</button>
+          <button :class="{ active: section === 'countries' }"
+                  @click="section = 'countries'">Countries</button>
+          <button :class="{ active: section === 'settings' }"
+                  @click="section = 'settings'">Settings</button>
+        </nav>
+      </aside>
+
+      <div class="content">
+    <!-- -------------------------------------------------------------------
+         Dashboard overview — high-level tunnel and clone health
+    -------------------------------------------------------------------- -->
+    <section class="card" x-show="section === 'dashboard'" x-cloak>
+      <div class="card-head dashboard-head">
+        <div><h3>Overview</h3></div>
+        <button class="outline secondary" @click="refreshAll()" :disabled="busy.countries">
+          <span x-text="busy.countries ? 'Refreshing…' : 'Refresh'"></span>
+        </button>
+      </div>
+      <div class="resource-grid" aria-label="Live server resource usage">
+        <template x-for="metric in resourceMetricCards" :key="metric.key">
+          <article class="resource-card" :style="resourceColorStyle(systemMetrics[metric.key])" :aria-label="`${metric.label}: ${metricPercent(systemMetrics[metric.key])}, ${metricValue(systemMetrics[metric.key])}`">
+            <header><small x-text="metric.label"></small><strong :class="{'resource-unavailable': !systemMetrics[metric.key].available}" x-text="metricPercent(systemMetrics[metric.key])"></strong></header>
+            <div class="resource-meter" role="meter" :aria-label="metric.label" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="systemMetrics[metric.key].available ? systemMetrics[metric.key].percent : 0">
+              <span :style="{width: `${metricWidth(systemMetrics[metric.key])}%`}"></span>
+            </div>
+            <p x-text="metricValue(systemMetrics[metric.key])"></p>
+          </article>
+        </template>
+      </div>
+      <div class="dashboard-grid">
+        <article class="dashboard-stat info">
+          <small>Countries</small>
+          <strong x-text="dashboardStats.total"></strong>
+          <p x-text="`${dashboardStats.enabled} enabled`"></p>
+        </article>
+        <article class="dashboard-stat" :class="dashboardStats.active === dashboardStats.enabled && dashboardStats.enabled ? 'ok' : 'warn'">
+          <small>Active tunnels</small>
+          <strong x-text="dashboardStats.active"></strong>
+          <p x-text="dashboardStats.enabled ? dashboardStats.active + '/' + dashboardStats.enabled + ' enabled' : 'None enabled'"></p>
+        </article>
+        <article class="dashboard-stat" :class="dashboardStats.healthy === dashboardStats.linked && dashboardStats.linked ? 'ok' : 'warn'">
+          <small>Healthy inbounds</small>
+          <strong x-text="dashboardStats.healthy"></strong>
+          <p x-text="dashboardStats.linked ? dashboardStats.healthy + '/' + dashboardStats.linked + ' linked' : 'None linked'"></p>
+        </article>
+        <article class="dashboard-stat" :class="dashboardStats.attention ? 'warn' : 'ok'">
+          <small>Needs attention</small>
+          <strong x-text="dashboardStats.attention"></strong>
+          <p x-text="dashboardStats.attention ? 'Review needed' : 'All clear'"></p>
+        </article>
+      </div>
+    </section>
+
+    <!-- -------------------------------------------------------------------
+         Countries panel — list + enable/disable + delete
+    -------------------------------------------------------------------- -->
+    <section class="card" x-show="section === 'countries'">
+      <div class="card-head"><h3>Countries</h3> <small x-text="`(${countries.length})`"></small></div>
+      <table id="countries">
+        <thead>
+          <tr>
+            <th>Code</th><th>Name</th><th>Enabled</th><th>SOCKS</th><th>Public</th>
+            <th>Unit</th><th>Inbound</th><th>Healthy</th><th>Actions</th>
+          </tr>
+        </thead>
+        <tbody x-show="!countries.length">
+          <tr><td colspan="9"><em>No countries configured.</em></td></tr>
+        </tbody>
+        <!-- One <tbody> per country so the editor panels can expand in a row
+             DIRECTLY BENEATH the clicked country instead of stacking at the
+             bottom of the list. Alpine's x-for supports <tbody> as its
+             single root element. -->
+        <template x-for="c in countries" :key="c.code">
+          <tbody :class="{ busy: busy.countries }">
+            <tr>
+              <td><code x-text="c.code"></code></td>
+              <td data-col="name"><img class="country-flag" :src="'/static/flags/' + c.code.toLowerCase() + '.png'" :alt="c.flag" @error="$el.hidden = true"><span x-text="c.name"></span></td>
+              <td>
+                <input type="checkbox" :checked="c.enabled"
+                       @change="toggleEnabled(c, $event.target.checked)">
+              </td>
+              <td x-text="c.socks_port ?? '—'"></td>
+              <td x-text="c.public_port ?? '—'"></td>
+              <td>
+                <span x-text="c.unit_active ? '▲ active' : '▼ inactive'"
+                      :class="c.unit_active ? 'healthy-badge' : 'inactive-badge'"></span>
+              </td>
+              <td x-text="c.inbound_id ?? '—'"></td>
+              <td>
+                <span x-text="c.healthy ? 'healthy' : (c.inbound_id ? 'unhealthy' : '—')"
+                      :class="c.healthy ? 'healthy-badge' : (c.inbound_id ? 'unhealthy-badge' : 'inactive-badge')"></span>
+              </td>
+              <td data-col="actions">
+                <!-- Phase 29 (item 1): the Logs button is frozen for disabled
+                     countries too. Phase 28 deliberately left it clickable
+                     (reading a disabled country's log is how you find out why
+                     it is disabled), but the operator wants every action in
+                     this cell inert so a stray click cannot land on a country
+                     that has no tunnel. All four buttons now gate on
+                     c.enabled. -->
+                <button class="outline secondary" @click="viewLogs(c)"
+                        :disabled="!c.enabled">Logs</button>
+                <button class="outline" @click="openPorts(c)"
+                        :disabled="!c.enabled">Edit ports</button>
+                <!-- Phase 25 (Feature D): swap the 3x-ui template inbound for
+                     this country. Opens a modal listing all available
+                     inbounds so the operator picks a different template. -->
+                <button class="outline" @click="openEditInbound(c)"
+                        :disabled="!c.enabled">Edit inbound</button>
+                <!-- Phase 28 (item 3): ping THIS country's tunnel. After the
+                     country is enabled a 10 s cooldown runs so the operator
+                     cannot ping before Psiphon has finished establishing the
+                     tunnel (which would report a false failure). -->
+                <button class="outline" @click="pingCountry(c)"
+                        :disabled="!c.enabled || busy.ping === c.code || (cooldown[c.code] ?? 0) > 0"
+                        :aria-busy="busy.ping === c.code"
+                        x-text="busy.ping === c.code ? 'Pinging…'
+                                : ((cooldown[c.code] ?? 0) > 0
+                                   ? `Ping test (${cooldown[c.code]})`
+                                   : 'Ping test')"></button>
+                <!-- Last ping outcome for this country, kept next to the
+                     button so a multi-country comparison is readable at a
+                     glance rather than only in the transient toast. -->
+                <span x-show="pingResult[c.code]"
+                      :class="pingResult[c.code]?.ok ? 'healthy-badge' : 'unhealthy-badge'"
+                      x-text="pingResult[c.code]?.ok
+                              ? `${pingResult[c.code].latency_ms} ms`
+                              : 'no egress'"></span>
+                <!-- Hotfix #11 (Bug #4): the Delete button + the deleteCountry()
+                     method below were removed at the operator's request — the
+                     only country-level actions now are editing ports, editing
+                     inbound, and viewing logs. The backend DELETE
+                     /api/dashboard/countries/{code} route is kept (so tests/api
+                     surface stays stable) but is no longer reachable from the
+                     SPA. -->
+              </td>
+            </tr>
+            <!-- Inline editor row — expands directly beneath THIS country.
+                 Each article is gated on its own state object's code so only
+                 the clicked country's row ever shows content. -->
+            <tr class="row-editor" x-show="editorOpenFor(c.code)" x-cloak>
+              <td colspan="9">
+                <!-- Edit ports -->
+                <article x-show="ports.open && ports.code === c.code" x-cloak>
+                  <header><strong x-text="`Edit ports — ${ports.code}`"></strong></header>
+                  <fieldset :disabled="busy.ports">
+                    <label>SOCKS port (internal)
+                      <input type="number" min="1024" max="65535" x-model.number="ports.socks">
+                    </label>
+                    <label>Public port (3x-ui listener)
+                      <input type="number" min="1" max="65535" x-model.number="ports.public">
+                    </label>
+                    <small>Re-apply rewrites the per-country Psiphon config, restarts the tunnel, and re-clones the
+                      matching 3x-ui inbound so the remark + listener match the new public port.</small>
+                  </fieldset>
+                  <footer>
+                    <button class="secondary" @click="closePorts()">Cancel</button>
+                    <button @click="submitPorts()">Re-apply</button>
+                  </footer>
+                </article>
+
+                <!-- Enable with ports (Hotfix #10 Bug #3 + Phase 25 Feature A):
+                     shown when the operator toggles Enabled on a country that
+                     has no PortAssignment yet. Collects socks+public ports and
+                     an optional clone-from inbound, then PATCHes everything in
+                     one shot. -->
+                <article x-show="ports.enable_open && ports.enable_code === c.code" x-cloak>
+                  <header><strong x-text="`Enable ${ports.enable_code} — assign ports + inbound`"></strong></header>
+                  <fieldset :disabled="busy.ports">
+                    <label>SOCKS port (internal)
+                      <input type="number" min="1024" max="65535" x-model.number="ports.enable_socks">
+                    </label>
+                    <label>Public port (3x-ui listener)
+                      <input type="number" min="1" max="65535" x-model.number="ports.enable_public">
+                    </label>
+                    <small>Leave blank/zero to use the smart-recommendation defaults.</small>
+                    <label>Clone from inbound (3x-ui template) — <em>optional</em>
+                      <select x-model.number="ports.enable_inbound_id">
+                        <option :value="0" selected>— no clone on enable —</option>
+                        <template x-for="i in ports.enable_inbounds" :key="i.id">
+                          <option :value="i.id"
+                                  x-text="`#${i.id} — ${i.remark || '(no remark)'} (${i.protocol} :${i.port})`"></option>
+                        </template>
+                      </select>
+                    </label>
+                    <small x-show="!ports.enable_inbounds.length">
+                      Fetching inbounds… — if the list stays empty your 3x-ui credentials
+                      have not been cached yet; run the wizard's creds step.
+                    </small>
+                  </fieldset>
+                  <footer>
+                    <button class="secondary" @click="cancelEnableWithPorts()">Cancel</button>
+                    <button @click="confirmEnableWithPorts()">Enable & apply</button>
+                  </footer>
+                </article>
+
+                <!-- Edit inbound (Phase 25 Feature D) -->
+                <article x-show="reclone.open && reclone.code === c.code" x-cloak>
+                  <header><strong x-text="`Edit inbound — ${reclone.code}`"></strong></header>
+                  <fieldset :disabled="busy.reclone">
+                    <label>Pick a new 3x-ui template inbound to clone for this country
+                      <select x-model.number="reclone.inbound_id">
+                        <option :value="0" disabled selected>— select inbound —</option>
+                        <template x-for="i in reclone.inbounds" :key="i.id">
+                          <option :value="i.id"
+                                  x-text="`#${i.id} — ${i.remark || '(no remark)'} (${i.protocol} :${i.port})`"></option>
+                        </template>
+                      </select>
+                    </label>
+                    <small x-show="!reclone.inbounds.length">
+                      Fetching inbounds… — if the list stays empty your 3x-ui credentials
+                      have not been cached yet; run the wizard's creds step.
+                    </small>
+                    <small>The existing clone is deleted and replaced. The tunnel unit
+                      re-applies after the swap.</small>
+                  </fieldset>
+                  <footer>
+                    <button class="secondary" @click="closeEditInbound()">Cancel</button>
+                    <button @click="submitEditInbound()"
+                            :disabled="!reclone.inbound_id || reclone.inbound_id === 0">
+                      Apply new inbound
+                    </button>
+                  </footer>
+                </article>
+
+                <!-- Logs -->
+                <article class="logs-article" x-show="logs.open && logs.code === c.code" x-cloak>
+                  <header><strong x-text="`Logs — ${logs.code}`"></strong></header>
+                  <fieldset>
+                    <label>Lines to tail
+                      <input type="number" min="1" max="5000" x-model.number="logs.linesInput">
+                    </label>
+                    <!-- Hotfix #9 (Bug #5v6): Alpine's x-for requires a SINGLE
+                         root child per iteration — keep the span+br wrapped in
+                         one <div> root per line. -->
+                    <pre class="log"><template x-for="ln in logs.lines"><div><span x-text="ln"></span><br></div></template></pre>
+                  </fieldset>
+                  <footer>
+                    <button class="secondary" @click="closeLogs()">Close</button>
+                    <button @click="loadLogs(logs.code, logs.linesInput)">Reload</button>
+                  </footer>
+                </article>
+              </td>
+            </tr>
+          </tbody>
+        </template>
+      </table>
+    </section>
+
+    <!-- -------------------------------------------------------------------
+         Settings — re-apply, backup/restore, rotate password, panel port
+    -------------------------------------------------------------------- -->
+    <section class="card" x-show="section === 'settings'" x-cloak>
+      <div class="card-head"><h3>Settings</h3></div>
+      <article>
+        <header><strong>Re-apply everything</strong></header>
+        <p>Rebuild tunnel configs and repair unhealthy clones.</p>
+        <button @click="reapplyAll()" :disabled="busy.reapply"
+                :class="{ busy: busy.reapply }">Re-apply whole panel</button>
+        <pre x-show="reapply.result" class="log"><code x-text="JSON.stringify(reapply.result, null, 2)"></code></pre>
+      </article>
+      <article>
+        <header><strong>Backup / Restore</strong></header>
+        <p>Save or restore panel data.</p>
+        <button @click="downloadBackup()" :disabled="busy.backup">Download backup</button>
+        <hr>
+        <label>Restore from tar archive
+          <input type="file" accept=".tar,application/x-tar" @change="uploadRestore($event)">
+        </label>
+        <pre x-show="restore.result" class="log"><code x-text="JSON.stringify(restore.result, null, 2)"></code></pre>
+      </article>
+      <article>
+        <header><strong>Change admin username</strong></header>
+        <fieldset class="username-fields" :disabled="busy.user">
+          <label>Current admin username
+            <input id="current-admin-username" type="text" x-model="username.current"
+                   autocomplete="off" autocapitalize="none" spellcheck="false">
+          </label>
+          <label>New username (3–64 chars; letters, digits, <code>. _ -</code>)
+            <input type="text" x-model="username.next" autocomplete="off"
+                   autocapitalize="none" spellcheck="false" placeholder="new-username">
+          </label>
+          <label>Current password <span class="pw-wrap">
+              <input :type="username.reveal ? 'text' : 'password'"
+                     x-model="username.password" autocomplete="current-password">
+              <button type="button" class="pw-eye" @click="username.reveal = !username.reveal"
+                      :aria-pressed="username.reveal"
+                      :title="username.reveal ? 'Hide password' : 'Show password'"
+                      aria-label="Toggle current password visibility"
+                      x-text="username.reveal ? '🙈' : '👁'"></button>
+            </span></label>
+        </fieldset>
+        <p><small>Use the new name next time you sign in.</small></p>
+        <footer><button @click="changeUsername()" :disabled="busy.user">Change username</button></footer>
+      </article>
+      <article>
+        <header><strong>Rotate admin password</strong></header>
+        <fieldset :disabled="busy.rotate">
+          <label>Current password <span class="pw-wrap">
+              <input :type="rotate.revealCurrent ? 'text' : 'password'"
+                     x-model="rotate.current" autocomplete="current-password">
+              <button type="button" class="pw-eye" @click="rotate.revealCurrent = !rotate.revealCurrent"
+                      :aria-pressed="rotate.revealCurrent"
+                      :title="rotate.revealCurrent ? 'Hide password' : 'Show password'"
+                      aria-label="Toggle current password visibility"
+                      x-text="rotate.revealCurrent ? '🙈' : '👁'"></button>
+            </span></label>
+          <label>New password (>= 8 chars) <span class="pw-wrap">
+              <input :type="rotate.revealNext ? 'text' : 'password'"
+                     x-model="rotate.next" autocomplete="new-password">
+              <button type="button" class="pw-eye" @click="rotate.revealNext = !rotate.revealNext"
+                      :aria-pressed="rotate.revealNext"
+                      :title="rotate.revealNext ? 'Hide password' : 'Show password'"
+                      aria-label="Toggle new password visibility"
+                      x-text="rotate.revealNext ? '🙈' : '👁'"></button>
+            </span></label>
+          <label>Confirm new password <span class="pw-wrap">
+              <input :type="rotate.revealConfirm ? 'text' : 'password'"
+                     x-model="rotate.confirm" autocomplete="new-password">
+              <button type="button" class="pw-eye" @click="rotate.revealConfirm = !rotate.revealConfirm"
+                      :aria-pressed="rotate.revealConfirm"
+                      :title="rotate.revealConfirm ? 'Hide password' : 'Show password'"
+                      aria-label="Toggle confirm password visibility"
+                      x-text="rotate.revealConfirm ? '🙈' : '👁'"></button>
+            </span></label>
+          <p x-show="rotate.next && rotate.confirm && rotate.next !== rotate.confirm"
+             class="pw-mismatch">Passwords do not match.</p>
+        </fieldset>
+        <footer><button @click="rotatePassword()"
+                        :disabled="busy.rotate || !rotate.next || rotate.next !== rotate.confirm">Rotate password</button></footer>
+      </article>
+      <article>
+        <header><strong>Change panel port</strong></header>
+        <fieldset :disabled="busy.port">
+          <label>New panel listen port
+            <input type="number" min="1024" max="65535" x-model.number="port.new">
+          </label>
+        </fieldset>
+        <footer><button @click="changePanelPort()">Change port</button></footer>
+      </article>
+      <article>
+        <header><strong>HTTPS (TLS)</strong>
+          <span x-show="tls.active" class="healthy-badge">https active</span>
+          <span x-show="!tls.active" class="inactive-badge">no active panel TLS</span>
+        </header>
+        <p>Use matching certificate and key files.</p>
+        <fieldset :disabled="busy.tls">
+          <label>Public Key Path
+            <input type="text" x-model="tls.cert" placeholder="/root/cert/ip/fullchain.pem">
+          </label>
+          <label>Private Key Path
+            <input type="text" x-model="tls.key" placeholder="/root/cert/ip/privkey.pem">
+          </label>
+        </fieldset>
+        <p><small x-text="tls.status"></small></p>
+        <footer style="display:flex; gap:.6rem; justify-content:flex-end;">
+          <button class="danger" x-show="tls.enabled" @click="disableHttps()" :disabled="busy.tls">Disable HTTPS</button>
+          <button @click="applyHttps()" :disabled="busy.tls">Enable HTTPS</button>
+        </footer>
+      </article>
+    </section>
+      </div><!-- /.content -->
+    </div><!-- /.layout -->
+    <!-- Version, live CPU/RAM indicators, and update controls stay together. -->
+    <div class="panel-version-controls">
+      <div class="resource-inline" aria-label="Live server resource usage">
+        <span>RAM</span><span class="resource-value" :style="resourceColorStyle(systemMetrics.memory)" x-text="metricPercent(systemMetrics.memory)"></span>
+        <span>CPU</span><span class="resource-value" :style="resourceColorStyle(systemMetrics.cpu)" x-text="metricPercent(systemMetrics.cpu)"></span>
+      </div>
+      <a class="version-badge" href="https://github.com/DonMonro/psiphon-3x-ui" target="_blank" rel="noopener">
+        <!-- GitHub mark (official octocat path, simplified) -->
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+        <span>v1.2.2</span>
+      </a>
+      <button type="button" class="panel-update-btn" data-update-trigger
+              aria-controls="update-notification" aria-expanded="false">Check for Updates</button>
+    </div>
+    <!-- Keep fixed overlays outside the controls' backdrop filter so they use the viewport. -->
+    <div data-panel-updates></div>
+  </main>
+
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <script src="/static/updates.js?v=2"></script>
+  <script>
+    function appDashboard() {
+      return {
+        // Side-menu selection: which section card the content column shows.
+        section: "dashboard",
+        countries: [],
+        countriesLoaded: false,
+        countryStatusError: false,
+        systemMetrics: {
+          cpu: {available: false, unit: "cores"},
+          memory: {available: false, unit: "bytes"},
+          disk: {available: false, unit: "bytes"},
+          swap: {available: false, unit: "bytes"},
+        },
+        resourceMetricCards: [
+          {key: "cpu", label: "CPU"},
+          {key: "memory", label: "Memory"},
+          {key: "disk", label: "Root disk"},
+          {key: "swap", label: "Swap"},
+        ],
+        metricsTimer: null,
+        get dashboardStats() {
+          const enabled = this.countries.filter(country => country.enabled);
+          const linked = enabled.filter(country => country.inbound_id != null);
+          return {
+            total: this.countries.length,
+            enabled: enabled.length,
+            active: enabled.filter(country => country.unit_active).length,
+            linked: linked.length,
+            healthy: linked.filter(country => country.healthy).length,
+            attention: this.attentionCountries.length,
+          };
+        },
+        get panelStatus() {
+          if (!this.countriesLoaded || this.countryStatusError) {
+            return {tone: "checking", label: "Status unavailable", message: "Tunnel status is being checked or unavailable."};
+          }
+          const enabled = this.countries.filter(country => country.enabled);
+          if (!enabled.length) {
+            return {tone: "warning", label: "No tunnels enabled", message: "No country tunnels are enabled."};
+          }
+          const active = enabled.filter(country => country.unit_active).length;
+          if (!active) {
+            return {tone: "stopped", label: "Tunnels stopped", message: "All enabled country tunnels are stopped."};
+          }
+          const ready = enabled.filter(country => country.unit_active && country.assigned &&
+            country.inbound_id != null && country.healthy).length;
+          if (ready === enabled.length) {
+            return {tone: "running", label: "Running normally", message: "All enabled country routes are healthy."};
+          }
+          return {tone: "warning", label: "Needs attention", message: "Some enabled country routes need attention."};
+        },
+        get attentionCountries() {
+          return this.countries.filter(country => country.enabled).map(country => {
+            const issues = [];
+            if (!country.unit_active) issues.push("Tunnel unit inactive");
+            if (!country.assigned) issues.push("Ports not assigned");
+            if (country.inbound_id == null) issues.push("No linked inbound");
+            else if (!country.healthy) issues.push("Inbound unhealthy");
+            return {...country, issues};
+          }).filter(country => country.issues.length > 0);
+        },
+        busy: { countries: false, ports: false, reapply: false, backup: false,
+                rotate: false, port: false, reclone: false, ping: "", tls: false,
+                user: false },
+        // Phase 28 (item 3): per-country ping state.
+        //   cooldown[code] — seconds remaining before Ping test unlocks. Set to
+        //     10 when a country is enabled, so the operator has to wait for the
+        //     tunnel to come up instead of pinging a half-started Psiphon.
+        //   pingResult[code] — last {ok, latency_ms, detail} for that country.
+        //   _timers[code] — the live setInterval handle, cleared on 0 / reload
+        //     so a re-enable never leaves two intervals racing on one counter.
+        cooldown: {},
+        pingResult: {},
+        _timers: {},
+        // Hotfix #10 (Bug #3): the ports object now also carries the enable-
+        // with-ports modal state. enable_* fields are populated by
+        // toggleEnabled() when the operator tries to enable a no-
+        // PortAssignment country.
+        // Phase 25 (Feature A): enable_inbounds carries the 3x-ui inbounds
+        // fetched lazily when the modal opens; enable_inbound_id is the
+        // template picked to clone on enable.
+        ports: {
+          open: false, code: "", socks: 0, public: 0,
+          enable_open: false, enable_code: "", enable_socks: 0,
+          enable_public: 0, enable_country: null,
+          enable_inbound_id: 0, enable_inbounds: [],
+        },
+        // Phase 25 (Feature D): state for the "Edit inbound" modal —
+        // populated by openEditInbound() with the full list of available
+        // inbounds. ``inbound_id`` is the operator's picked new template.
+        reclone: { open: false, code: "", inbound_id: 0, inbounds: [] },
+        logs:  { open: false, code: "", lines: [], lines: 200, linesInput: 200 },
+        reapply: { result: null },
+        restore: { result: null },
+        // Credentials cards. rotate.confirm is the second entry of the new
+        // password (client-side match check; the server enforces >=8 chars).
+        // Each password field has its own reveal flag for the eye toggle.
+        rotate: { current: "", next: "", confirm: "",
+                  revealCurrent: false, revealNext: false, revealConfirm: false },
+        username: { current: "", next: "", password: "", reveal: false },
+        port:   { new: 0 },
+        // HTTPS (TLS) card state. cert/key hold the operator-editable paths —
+        // pre-filled by loadHttpsStatus() with the server's current values
+        // (falling back to the /root/cert defaults) so an enable is a
+        // two-click operation when the certs are where the card expects them.
+        tls:    { cert: "", key: "", enabled: false, active: false, status: "" },
+        tlsTimer: null,
+
+        async init() {
+          // Keep the shared controller optional for standalone inline-script tests.
+          if (window.PanelUpdates && this.$el) window.PanelUpdates.mount(this, this.$el, [
+            "toggleEnabled", "confirmEnableWithPorts", "submitEditInbound", "submitPorts",
+            "reapplyAll", "uploadRestore", "changeUsername", "rotatePassword",
+            "changePanelPort", "applyHttps", "disableHttps", "pingCountry",
+          ]);
+          await this.refreshAll();
+          await this.refreshSystemMetrics();
+          this.loadHttpsStatus();
+          this.metricsTimer = setInterval(() => this.refreshSystemMetrics(), 5000);
+          this.tlsTimer = setInterval(() => {
+            if (this.section === "settings" && !this.busy.tls) return this.loadHttpsStatus(true);
+          }, 60000);
+        },
+
+        destroy() {
+          if (window.PanelUpdates && this.$el) window.PanelUpdates.unmount(this.$el);
+          if (this.tlsTimer !== null) clearInterval(this.tlsTimer);
+          if (this.metricsTimer !== null) clearInterval(this.metricsTimer);
+        },
+
+        metricPercent(metric) {
+          if (!metric?.available || !Number.isFinite(Number(metric.percent))) return "--";
+          return `${Math.round(Number(metric.percent))}%`;
+        },
+
+        metricWidth(metric) {
+          if (!metric?.available || !Number.isFinite(Number(metric.percent))) return 0;
+          return Math.max(0, Math.min(100, Number(metric.percent)));
+        },
+
+        resourceColorStyle(metric) {
+          if (!metric?.available || !Number.isFinite(Number(metric.percent))) return {"--resource-color": "var(--no-text-2)"};
+          const hue = Math.round(120 * (1 - this.metricWidth(metric) / 100));
+          return {"--resource-color": `hsl(${hue} 76% 48%)`};
+        },
+
+        formatBytes(value) {
+          let amount = Number(value);
+          if (!Number.isFinite(amount) || amount < 0) return "--";
+          const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+          let unit = 0;
+          while (amount >= 1024 && unit < units.length - 1) { amount /= 1024; unit += 1; }
+          return `${amount.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+        },
+
+        metricValue(metric) {
+          if (!metric?.available) return metric?.message || "Unavailable";
+          if (metric.unit === "cores") return `${Number(metric.used).toFixed(2)} / ${Number(metric.total).toFixed(0)} cores`;
+          return `${this.formatBytes(metric.used)} / ${this.formatBytes(metric.total)}`;
+        },
+
+        async refreshSystemMetrics() {
+          try {
+            const r = await fetch("/api/dashboard/system-metrics", {cache: "no-store"});
+            if (r.status === 401) { window.location.href = "/login"; return; }
+            if (r.status === 409) { window.location.href = "/wizard"; return; }
+            if (!r.ok) throw new Error(`GET /api/dashboard/system-metrics -> ${r.status}`);
+            this.systemMetrics = await r.json();
+          } catch (_) {
+            // Keep the last good sample visible if a later poll fails.
+          }
+        },
+
+        // Read the live cookie, not a token cached by this tab. Force a
+        // network refresh after a CSRF rejection, even if a cookie exists.
+        async _csrfHeaders(forceRefresh = false) {
+          const readCookie = () => {
+            const entry = document.cookie.split(";").map(row => row.trim())
+              .find(row => row.startsWith("psiphon3xui_csrf="));
+            return entry ? entry.slice("psiphon3xui_csrf=".length) : "";
+          };
+          let token = forceRefresh ? "" : readCookie();
+          if (!token) {
+            const r = await fetch("/auth/csrf", { credentials: "same-origin", cache: "no-store" });
+            if (r.status === 401) {
+              window.location.href = "/login";
+              throw new Error("session expired — sign in again");
+            }
+            if (!r.ok) throw new Error(`could not refresh CSRF token (HTTP ${r.status})`);
+            const body = await r.json();
+            // Another request may have updated the jar while JSON was read.
+            token = readCookie() || body.token;
+          }
+          if (typeof token !== "string" || !token) throw new Error("CSRF token unavailable");
+          return { "X-CSRF-Token": token };
+        },
+
+        // Retry only the middleware's CSRF rejection (before any endpoint
+        // side effects), once. Preserve all other failures and response bodies.
+        async _mutatingFetch(url, options) {
+          const r = await fetch(url, options);
+          const method = (options?.method || "GET").toUpperCase();
+          if (r.status !== 403 || !["POST", "PUT", "PATCH", "DELETE"].includes(method)) return r;
+          let error;
+          try { error = await r.clone().json(); } catch (_) { return r; }
+          if (error?.detail !== "CSRF token missing or invalid.") return r;
+          const csrf = await this._csrfHeaders(true);
+          const headers = new Headers(options.headers);
+          headers.set("X-CSRF-Token", csrf["X-CSRF-Token"]);
+          return fetch(url, { ...options, headers });
+        },
+
+        // Read a fetch Response as JSON, tolerating non-JSON bodies. The
+        // backend's structured failures are always {"detail": ...} (400/403/
+        // 502), but an UNHANDLED server exception is Starlette's plain-text
+        // "Internal Server Error" — and a bare `r.json()` on that throws
+        // SyntaxError, masking the real status as
+        // "network error: Unexpected token 'I', "Internal S" ...". Parse
+        // defensively and surface the status either way.
+        async _readBody(r) {
+          const text = await r.text();
+          try {
+            return JSON.parse(text);
+          } catch (e) {
+            return {detail: text || `HTTP ${r.status}`};
+          }
+        },
+
+        async refreshAll() {
+          this.busy.countries = true;
+          try {
+            const r = await fetch("/api/dashboard/countries");
+            if (r.status === 401) { window.location.href = "/login"; return; }
+            // 409 == wizard not completed yet. The dashboard surface is
+            // post-wizard only (see panel.dashboard.router).
+            // _require_wizard_completed) — bounce the operator to the wizard
+            // SPA so they can finish the first-run setup.
+            if (r.status === 409) { window.location.href = "/wizard"; return; }
+            if (!r.ok) throw new Error(`GET /api/dashboard/countries → ${r.status}`);
+            const body = await r.json();
+            // Strict alphabetical order by country name (locale-aware, so
+            // accented names like Côte d'Ivoire sort sensibly).
+            this.countries = (body.countries || []).slice().sort(
+              (a, b) => a.name.localeCompare(b.name));
+            this.countriesLoaded = true;
+            this.countryStatusError = false;
+          } catch (e) {
+            this.countryStatusError = true;
+            this.notify(`failed to list countries: ${e.message}`, "err");
+          } finally {
+            this.busy.countries = false;
+          }
+        },
+
+        // Hotfix #10 (Bug #3): if the operator is ENABLING a country that
+        // has no PortAssignment yet (socks_port === null), the backend's
+        // PATCH would 409. Open the inline port-prompt modal so the operator
+        // enters socks_port + public_port, then we PATCH {enabled:true,
+        // socks_port, public_port} together and the backend runs
+        // apply_country inline to write the config + start the unit.
+        // Phase 25 (Feature A): fetch the available 3x-ui inbounds once for
+        // the enable-with-inbound modal. Errors are silently swallowed — the
+        // modal shows a "fetching…" hint if the list is empty, which the
+        // operator can dismiss to bail out without cloning.
+        async _fetchInbounds() {
+          try {
+            const r = await fetch("/api/wizard/inbounds");
+            if (!r.ok) return [];
+            const body = await r.json();
+            return body.inbounds || [];
+          } catch (e) {
+            return [];
+          }
+        },
+
+        async toggleEnabled(c, newValue) {
+          if (newValue && c.socks_port == null) {
+            // Open the port-prompt modal; remember the pending toggle so
+            // confirmEnableWithPorts() can complete it once the operator
+            // submits the ports form.
+            this.ports = {
+              open: false,
+              enable_open: true,
+              enable_code: c.code,
+              enable_socks: 0,
+              enable_public: 0,
+              enable_country: c,
+              enable_inbound_id: 0,
+              enable_inbounds: [],
+              code: "",
+              socks: 0,
+              public: 0,
+            };
+            this.notify(`${c.code} has no ports yet — enter SOCKS + Public ports to enable`);
+            // Lazy-fetch the available inbounds to populate the picker.
+            this.ports.enable_inbounds = await this._fetchInbounds();
+            return;
+          }
+          try {
+            const r = await this._mutatingFetch(`/api/dashboard/countries/${c.code}`, {
+              method: "PATCH",
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
+              body: JSON.stringify({enabled: newValue}),
+            });
+            if (r.ok) {
+              const updated = await r.json();
+              this.countries = this.countries.map(x => x.code === c.code ? updated : x);
+              this.notify(`${c.code} ${newValue ? "enabled" : "disabled"}`);
+              // Phase 28 (item 3): starting a tunnel is not instant, so hold
+              // Ping test for 10 s after an enable. Disabling clears the timer
+              // and the stale result instead of leaving them on screen.
+              if (newValue) this.startCooldown(c.code);
+              else this.clearCooldown(c.code);
+            } else {
+              const detail = (await r.json()).detail || r.status;
+              this.notify(`failed to toggle ${c.code}: ${detail}`, "err");
+              await this.refreshAll();
+            }
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          }
+        },
+
+        // ---- Phase 28 (item 3): per-country ping test -------------------
+        // Hold the button for `secs` seconds after an enable. Any in-flight
+        // timer for this country is cleared first, so a rapid disable/enable
+        // cannot leave two intervals decrementing the same counter.
+        // Hold the button for `secs` seconds after an enable (default 10). Any
+        // in-flight timer for this country is cleared first, so a rapid
+        // disable/enable cannot leave two intervals decrementing the same
+        // counter.
+        startCooldown(code, secs = 10) {
+          this.clearCooldown(code);
+          this.cooldown[code] = secs;
+          this._timers[code] = setInterval(() => {
+            const left = (this.cooldown[code] ?? 0) - 1;
+            this.cooldown[code] = left > 0 ? left : 0;
+            if (left <= 0) {
+              clearInterval(this._timers[code]);
+              delete this._timers[code];
+            }
+          }, 1000);
+        },
+
+        clearCooldown(code) {
+          if (this._timers[code]) {
+            clearInterval(this._timers[code]);
+            delete this._timers[code];
+          }
+          this.cooldown[code] = 0;
+          delete this.pingResult[code];
+        },
+
+        // Probe the country's own tunnel. The backend opens a real SOCKS5
+        // CONNECT through that country's SOCKS port, so a success means that
+        // country is genuinely egressing — not merely that the port is open.
+        async pingCountry(c) {
+          if (!c.enabled || (this.cooldown[c.code] ?? 0) > 0) return;
+          this.busy.ping = c.code;
+          try {
+            const r = await this._mutatingFetch(`/api/dashboard/countries/${c.code}/_ping`, {
+              method: "POST",
+              headers: await this._csrfHeaders(),
+            });
+            const body = await r.json();
+            if (!r.ok) {
+              this.notify(`ping ${c.code} failed: ${body.detail || r.status}`, "err");
+              return;
+            }
+            this.pingResult[c.code] = body;
+            if (body.ok) {
+              this.notify(`${c.code} connected — ${body.latency_ms} ms via ${body.target}`);
+            } else {
+              this.notify(`${c.code} not connected: ${body.detail}`, "err");
+            }
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.busy.ping = "";
+          }
+        },
+
+        openPorts(c) {
+          // Replace the WHOLE ports object but keep the enable_* keys present
+          // (and enable_inbounds a real array) — the inline enable editor's
+          // x-show="!ports.enable_inbounds.length" evaluates in every country
+          // row and throws on an undefined key.
+          this.ports = { open: true, code: c.code,
+                         socks: c.socks_port || 11000, public: c.public_port || 11050,
+                         enable_open: false, enable_code: "", enable_socks: 0,
+                         enable_public: 0, enable_country: null,
+                         enable_inbound_id: 0, enable_inbounds: [] };
+        },
+        closePorts() { this.ports.open = false; },
+
+        // Hotfix #10 (Bug #3): cancel/dismiss the inline enable-with-ports
+        // modal. Resets the checkbox the operator just ticked so the row
+        // reflects reality (disabled) and aborts the pending toggle.
+        cancelEnableWithPorts() {
+          this.ports.enable_open = false;
+          // Reset the checkbox back to unchecked since the operator bailed.
+          if (this.ports.enable_country) {
+            this.ports.enable_country.enabled = false;
+            this.countries = this.countries.map(x =>
+              x.code === this.ports.enable_country.code ? this.ports.enable_country : x
+            );
+          }
+          this.ports = { ...this.ports,
+            enable_open: false, enable_code: "", enable_socks: 0,
+            enable_public: 0, enable_country: null,
+            enable_inbound_id: 0, enable_inbounds: [] };
+        },
+
+        // Hotfix #10 (Bug #3): submit the inline enable-with-ports form.
+        // PATCHes {enabled:true, socks_port, public_port} in one shot; the
+        // backend handler runs apply_country inline (write_config + start_unit
+        // + create PortAssignment row) on the server side.
+        async confirmEnableWithPorts() {
+          this.busy.ports = true;
+          const code = this.ports.enable_code;
+          const payload = {
+            enabled: true,
+            // Server treats 0 / null as "use smart recommendation".
+            socks_port: this.ports.enable_socks || null,
+            public_port: this.ports.enable_public || null,
+          };
+          // Phase 25 (Feature A/C): include the picked inbound id (if any).
+          if (this.ports.enable_inbound_id) {
+            payload.inbound_id = this.ports.enable_inbound_id;
+          }
+          try {
+            const r = await this._mutatingFetch(`/api/dashboard/countries/${code}`, {
+              method: "PATCH",
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
+              body: JSON.stringify(payload),
+            });
+            const body = await r.json();
+            if (!r.ok) {
+              this.notify(`failed to enable ${code}: ${body.detail || r.status}`, "err");
+              return;
+            }
+            this.countries = this.countries.map(x => x.code === code ? body : x);
+            // Phase 28 (item 3): this is the second enable path (enable-with-
+            // ports), so it needs the same 10 s Ping test hold as toggleEnabled.
+            this.startCooldown(code);
+            // Phase 25 (Feature C): surface apply_result + clone_result in
+            // the toast so the operator sees the full outcome inline.
+            let msg = `enabled ${code} — socks=${body.socks_port}, public=${body.public_port}`;
+            if (body.apply_result && body.apply_result.status) {
+              msg += ` • apply=${body.apply_result.status}`;
+            }
+            if (body.clone_result && body.clone_result.inbound_id) {
+              msg += ` • inbound=#${body.clone_result.inbound_id}`;
+            } else if (body.clone_result && !body.clone_result.success) {
+              msg += ` • clone failed: ${body.clone_result.error}`;
+            }
+            this.notify(msg);
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.ports.enable_open = false;
+            this.ports.enable_code = "";
+            this.ports.enable_country = null;
+            this.ports.enable_inbound_id = 0;
+            this.ports.enable_inbounds = [];
+            this.busy.ports = false;
+          }
+        },
+
+        // Phase 25 (Feature D): open the "Edit inbound" modal for `c` —
+        // fetches the available inbounds on demand and pre-selects the
+        // CURRENT inbound (if any) so the operator sees what they're
+        // about to replace.
+        async openEditInbound(c) {
+          this.reclone = { open: true, code: c.code,
+                           inbound_id: 0, inbounds: [] };
+          this.notify(`Fetching 3x-ui inbounds for ${c.code}…`, "ok");
+          const list = await this._fetchInbounds();
+          this.reclone.inbounds = list;
+          // Pre-select the currently-cloned inbound if we can see it.
+          if (c.inbound_id) {
+            this.reclone.inbound_id = c.inbound_id;
+          }
+        },
+        closeEditInbound() {
+          this.reclone = { open: false, code: "", inbound_id: 0, inbounds: [] };
+        },
+
+        async submitEditInbound() {
+          if (!this.reclone.inbound_id || this.reclone.inbound_id === 0) return;
+          this.busy.reclone = true;
+          const code = this.reclone.code;
+          try {
+            const r = await this._mutatingFetch(`/api/dashboard/countries/${code}/_reclone`, {
+              method: "POST",
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
+              body: JSON.stringify({inbound_id: this.reclone.inbound_id}),
+            });
+            const body = await r.json();
+            if (!r.ok) {
+              this.notify(`re-clone failed: ${body.detail || r.status}`, "err");
+              return;
+            }
+            this.countries = this.countries.map(x => x.code === code ? body : x);
+            let msg = `re-cloned ${code} → inbound #${this.reclone.inbound_id}`;
+            if (body.clone_result && body.clone_result.inbound_id) {
+              msg = `re-cloned ${code} → new inbound #${body.clone_result.inbound_id}`;
+            }
+            if (body.apply_result && body.apply_result.status) {
+              msg += ` • apply=${body.apply_result.status}`;
+            }
+            if (body.clone_result && !body.clone_result.success) {
+              msg += ` • clone failed: ${body.clone_result.error}`;
+            }
+            this.notify(msg, body.clone_result && !body.clone_result.success ? "err" : "ok");
+            this.closeEditInbound();
+            await this.refreshAll();
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.busy.reclone = false;
+          }
+        },
+
+        async submitPorts() {
+          this.busy.ports = true;
+          try {
+            const r = await this._mutatingFetch(`/api/dashboard/countries/${this.ports.code}/_ports`, {
+              method: "POST",
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
+              body: JSON.stringify({socks_port: this.ports.socks, public_port: this.ports.public}),
+            });
+            const body = r.ok ? await r.json() : await r.json();
+            if (!r.ok) {
+              this.notify(`re-apply failed: ${body.detail || r.status}`, "err");
+              return;
+            }
+            this.notify(`re-applied ${this.ports.code} — restarted=${body.restarted_unit}, ` +
+                        `recloned=${body.recloned_inbound}`);
+            this.closePorts();
+            await this.refreshAll();
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.busy.ports = false;
+          }
+        },
+
+        /** True when any of the four per-country editor panels is open for
+          * this country's code — gates the inline row-editor <tr> so it only
+          * renders directly beneath the clicked country. */
+        editorOpenFor(code) {
+          return (this.ports.open && this.ports.code === code) ||
+                 (this.ports.enable_open && this.ports.enable_code === code) ||
+                 (this.reclone.open && this.reclone.code === code) ||
+                 (this.logs.open && this.logs.code === code);
+        },
+
+        viewLogs(c) {
+          this.logs = { open: true, code: c.code, linesInput: 200, lines: [] };
+          this.loadLogs(c.code, 200);
+        },
+        closeLogs() { this.logs.open = false; },
+
+        async loadLogs(code, lines) {
+          try {
+            const r = await fetch(`/api/dashboard/tunnels/${code}/logs?lines=${lines}`);
+            const body = await r.json();
+            if (!r.ok) {
+              this.notify(`logs failed: ${body.detail || r.status}`, "err");
+              return;
+            }
+            this.logs.lines = body.lines || [];
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          }
+        },
+
+        async reapplyAll() {
+          this.busy.reapply = true;
+          try {
+            const r = await this._mutatingFetch("/api/dashboard/reapply", {
+              method: "POST",
+              headers: await this._csrfHeaders(),
+            });
+            this.reapply.result = r.ok ? await r.json() : {error: r.status};
+            if (r.ok) this.notify(`re-apply done — applied=${this.reapply.result.applied.length}, ` +
+                                  `failed=${this.reapply.result.failed.length}, recloned=${this.reapply.result.recloned.length}`);
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.busy.reapply = false;
+          }
+        },
+
+        async downloadBackup() {
+          this.busy.backup = true;
+          try {
+            // Hotfix #10 (Bug #2): added method:"POST" + CSRF headers.
+            // The router declares @router.post("/backup") — without an
+            // explicit method the browser sends GET → FastAPI 405.
+            const r = await this._mutatingFetch("/api/dashboard/backup", {
+              method: "POST",
+              headers: await this._csrfHeaders(),
+            });
+            if (!r.ok) throw new Error(`backup failed: ${r.status}`);
+            const blob = await r.blob();
+            const cd = r.headers.get("Content-Disposition") || "";
+            const m = cd.match(/filename="([^"]+)"/);
+            const filename = m ? m[1] : "psiphon-3x-ui-backup.tar";
+            const a = document.createElement("a");
+            const url = URL.createObjectURL(blob);
+            a.href = url; a.download = filename;
+            document.body.appendChild(a); a.click();
+            a.remove(); URL.revokeObjectURL(url);
+            this.notify("backup downloaded");
+          } catch (e) {
+            this.notify(e.message, "err");
+          } finally {
+            this.busy.backup = false;
+          }
+        },
+
+        async uploadRestore(ev) {
+          const file = ev.target.files && ev.target.files[0];
+          if (!file) return;
+          const fd = new FormData();
+          fd.append("file", file);
+          try {
+            const r = await this._mutatingFetch("/api/dashboard/restore", {
+              method: "POST",
+              headers: await this._csrfHeaders(),
+              body: fd,
+            });
+            this.restore.result = await r.json();
+            if (r.ok) {
+              this.notify(`restored — panel_db=${this.restore.result.restored_panel_db}, ` +
+                          `configs=${this.restore.result.restored_configs.length}`);
+              await this.refreshAll();
+            } else {
+              this.notify(`restore failed: ${this.restore.result.detail || r.status}`, "err");
+            }
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          }
+        },
+
+        // ---- Credentials cards (username + password) -------------------
+        _errorMessage(body, status) {
+          // Validation records can carry passwords; only messages and known field labels are safe.
+          const fields = {
+            current_username: "Current admin username",
+            current_password: "Current password",
+            new_username: "New username",
+            new_password: "New password",
+          };
+          const detail = body?.detail;
+          const messages = (Array.isArray(detail) ? detail : [detail]).map(error => {
+            if (typeof error === "string") return error;
+            const message = typeof error?.msg === "string" ? error.msg
+              : typeof error?.message === "string" ? error.message : "";
+            const label = Array.isArray(error?.loc) ? fields[error.loc.at(-1)] : "";
+            return message && typeof label === "string" && label
+              ? `${label}: ${message}` : message;
+          }).filter(Boolean);
+          return messages.join("; ") || `HTTP ${status}`;
+        },
+
+        async changeUsername() {
+          if (this.busy.user) return;
+          if (!this.username.current || [...this.username.current].length > 64) {
+            this.notify("Enter your current admin username (1–64 characters).", "err");
+            return;
+          }
+          if (!this.username.password) {
+            this.notify("Enter your current password.", "err");
+            return;
+          }
+          if (this.username.next.length < 3 || this.username.next.length > 64
+              || /[^A-Za-z0-9_.-]/.test(this.username.next)) {
+            this.notify("New username must be 3–64 characters: letters, digits, '.', '_' or '-'.", "err");
+            return;
+          }
+          this.busy.user = true;
+          try {
+            const r = await this._mutatingFetch("/api/dashboard/change-username", {
+              method: "POST",
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
+              body: JSON.stringify({
+                current_username: this.username.current,
+                current_password: this.username.password,
+                new_username: this.username.next,
+              }),
+            });
+            const body = await this._readBody(r);
+            if (r.ok) {
+              this.username = { current: "", next: "", password: "", reveal: false };
+              this.notify(body.changed === false ? "username is unchanged"
+                : `username changed to ${body.username}`);
+            } else {
+              this.notify(`change username failed: ${this._errorMessage(body, r.status)}`, "err");
+            }
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.busy.user = false;
+          }
+        },
+
+        async rotatePassword() {
+          if (this.busy.rotate) return;
+          if (!this.rotate.current) {
+            this.notify("Enter your current password.", "err");
+            return;
+          }
+          // Count Unicode code points like the API, not UTF-16 code units.
+          const length = [...this.rotate.next].length;
+          if (length < 8 || length > 128) {
+            this.notify("New password must be between 8 and 128 characters.", "err");
+            return;
+          }
+          if (this.rotate.next !== this.rotate.confirm) {
+            this.notify("new passwords do not match", "err");
+            return;
+          }
+          this.busy.rotate = true;
+          try {
+            const r = await this._mutatingFetch("/api/dashboard/rotate-password", {
+              method: "POST",
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
+              body: JSON.stringify({
+                current_password: this.rotate.current,
+                new_password: this.rotate.next,
+              }),
+            });
+            if (r.ok) {
+              this.notify("password rotated");
+              this.rotate = { current: "", next: "", confirm: "",
+                              revealCurrent: false, revealNext: false, revealConfirm: false };
+            } else {
+              const body = await this._readBody(r);
+              this.notify(`rotate failed: ${this._errorMessage(body, r.status)}`, "err");
+            }
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.busy.rotate = false;
+          }
+        },
+
+        async changePanelPort() {
+          this.busy.port = true;
+          try {
+            const r = await this._mutatingFetch("/api/dashboard/change-panel-port", {
+              method: "POST",
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
+              body: JSON.stringify({new_port: this.port.new}),
+            });
+            const body = await r.json();
+            if (r.ok) {
+              this.notify(`panel_port → ${body.new_port}${body.note ? ` — ${body.note}` : ""}`);
+            } else {
+              this.notify(`change port failed: ${body.detail || r.status}`, "err");
+            }
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.busy.port = false;
+          }
+        },
+
+        // ---- HTTPS (TLS) card ------------------------------------------
+        // GET reports on-disk files separately from the actually serving pair.
+        async loadHttpsStatus(preserveInputs = false) {
+          try {
+            const r = await fetch("/api/dashboard/https-settings");
+            if (!r.ok) return;
+            const b = await this._readBody(r);
+            if (!preserveInputs) {
+              this.tls.cert = b.cert_path || "";
+              this.tls.key = b.key_path || "";
+            }
+            this.tls.enabled = !!b.enabled;
+            this.tls.active = !!b.tls_active;
+            if (!b.enabled) {
+              this.tls.status = "HTTPS is disabled (panel serves plain HTTP).";
+              return;
+            }
+            const bits = [];
+            const expiry = b.active_cert_not_after || b.cert_not_after;
+            const expired = b.tls_active ? b.active_cert_expired : b.cert_expired;
+            if (expiry) {
+              const when = expiry.replace("T", " ").slice(0, 16) + " UTC";
+              bits.push(expired ? `active certificate EXPIRED (${when})` : `active certificate valid until ${when}`);
+            }
+            if (b.reload_error) {
+              bits.push(`renewal not applied: ${b.reload_error}; previous certificate retained`);
+            } else if (b.renewal_pending) {
+              bits.push("changed certificate files detected — validation pending");
+            }
+            bits.push(b.auto_reload_enabled
+              ? `automatic renewal checks every ${b.reload_interval_seconds} seconds`
+              : "automatic renewal monitoring is inactive");
+            this.tls.status = (b.tls_active ? "HTTPS is active — " : "HTTPS is configured — ") + bits.join("; ") + ".";
+          } catch (e) { /* card stays blank — non-fatal */ }
+        },
+
+        async applyHttps() {
+          this.busy.tls = true;
+          try {
+            const r = await this._mutatingFetch("/api/dashboard/https-settings", {
+              method: "POST",
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
+              body: JSON.stringify({cert_path: this.tls.cert, key_path: this.tls.key}),
+            });
+            const body = await this._readBody(r);
+            if (r.ok) {
+              this.notify(body.note || "HTTPS settings saved");
+              await this.loadHttpsStatus();
+            } else {
+              this.notify(`enable HTTPS failed: ${body.detail || r.status}`, "err");
+            }
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.busy.tls = false;
+          }
+        },
+
+        async disableHttps() {
+          this.busy.tls = true;
+          try {
+            const r = await this._mutatingFetch("/api/dashboard/https-settings", {
+              method: "POST",
+              headers: {...(await this._csrfHeaders()), "Content-Type": "application/json"},
+              body: JSON.stringify({cert_path: "", key_path: ""}),
+            });
+            const body = await this._readBody(r);
+            if (r.ok) {
+              this.notify(body.note || "HTTPS disabled");
+              await this.loadHttpsStatus();
+            } else {
+              this.notify(`disable HTTPS failed: ${body.detail || r.status}`, "err");
+            }
+          } catch (e) {
+            this.notify(`network error: ${e.message}`, "err");
+          } finally {
+            this.busy.tls = false;
+          }
+        },
+
+        logout() {
+          // FIRE-AND-FORGET logout — Hotfix #6 (Bug #5v3). Mirror of the
+          // wizard.html logout() pattern — see the long docblock there
+          // for the full rationale. Operator symptom: "clicking Logout
+          // does nothing — URL doesn't change". Root cause: the previous
+          // `async logout()` AWAITED `fetch("/auth/logout", {keepalive})`
+          // BEFORE calling `window.location.replace()`. If the fetch
+          // promise neither resolved nor rejected (a hung XHR via a
+          // reverse proxy that ate the 204 without closing the
+          // connection, OR the operator's browser was serving a
+          // pre-Hotfix-#5 cached dashboard.html whose logout() was the
+          // unhardened Hotfix-#3 throw-on-fetchAbort body that Alpine's
+          // @click.prevent silently swallowed), the `await` blocked
+          // forever and `window.location.replace()` was never reached.
+          //
+          // Fix: do NOT `await` the fetch. Dispatch it as a keepalive
+          // background request, then IMMEDIATELY navigate synchronously.
+          // `keepalive:true` ensures the request still completes during
+          // the navigation even though we don't wait for its response.
+          // The synchronous navigation line is the first-and-only
+          // statement after the dispatch, so NOTHING in this function
+          // can block the URL change the operator expects.
+          try {
+            void fetch("/auth/logout", { method: "POST", keepalive: true });
+          } catch (_) { /* sync fetch can only throw TypeError — out-raced by .replace below */ }
+          window.location.replace("/login?ts=" + Date.now());
+        },
+
+        notify(text, kind = "ok") {
+          if (window.PanelUpdates && this.$root) window.PanelUpdates.notify(this.$root, text, kind);
+        },
+      };
+    }
+  </script>
+</body>
+</html>

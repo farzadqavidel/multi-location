@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Psiphon-3X-UI — Sign in</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <!-- Inter (variable) — same jsDelivr CDN family as Pico/Alpine for cache locality -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5/index.css">
+  <style>
+    /* ── Night-Ops theme — design tokens ───────────────────────── */
+    :root {
+      --no-bg: #0B0E14;
+      --no-bg-2: #10141C;
+      --no-surface: #151A22;
+      --no-surface-2: #1A1F29;
+      --no-input: #20242B;
+      --no-hairline: rgba(255,255,255,.08);
+      --no-hairline-2: rgba(255,255,255,.16);
+      --no-accent: #2563EB;
+      --no-accent-hi: #3B82F6;
+      --no-accent-soft: rgba(37,99,235,.22);
+      --no-glow: rgba(37,99,235,.35);
+      --no-text: #F2F5F9;
+      --no-text-2: #9AA3B2;
+      --no-ok: #22C55E;
+      --no-err: #EF4444;
+      --no-warn: #F59E0B;
+      --no-console: #0A0D12;
+      --no-radius-card: 16px;
+      --no-radius-ctl: 8px;
+      --no-radius-pill: 999px;
+      /* Rebrand Pico's default cyan accent to the Night-Ops blue so native
+         checkbox/radio fills, focus rings and links match the theme. */
+      --pico-primary: var(--no-accent-hi);
+      --pico-primary-background: var(--no-accent);
+      --pico-primary-border: var(--no-accent);
+      --pico-primary-focus: var(--no-accent-soft);
+      --pico-primary-hover: var(--no-accent-hi);
+      --pico-primary-hover-background: var(--no-accent-hi);
+      --pico-primary-hover-border: var(--no-accent-hi);
+    }
+
+    /* Slightly reduce the overall scale — Pico is rem-based, so lowering the
+       root font-size scales every component proportionally. */
+    html { font-size: 14.5px; }
+
+    body {
+      display: flex; min-height: 100vh; align-items: center; justify-content: center;
+      background:
+        radial-gradient(600px 420px at 12% 8%,  rgba(37,99,235,.16), transparent 70%),
+        radial-gradient(520px 380px at 88% 38%, rgba(37,99,235,.12), transparent 70%),
+        radial-gradient(700px 480px at 78% 96%, rgba(37,99,235,.10), transparent 70%),
+        linear-gradient(180deg, var(--no-bg) 0%, var(--no-bg-2) 100%);
+      background-attachment: fixed;
+      color: var(--no-text);
+      font-family: "Inter Variable", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      letter-spacing: .01em;
+    }
+    /* Barely-visible square grid overlay */
+    body::before {
+      content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+      background-image:
+        linear-gradient(rgba(255,255,255,.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,.03) 1px, transparent 1px);
+      background-size: 40px 40px;
+    }
+    main.container { position: relative; z-index: 1; width: 100%; }
+
+    .login-card {
+      width: 100%; max-width: 26rem; margin: 1rem auto;
+      padding: 2.5rem 2.25rem 2.25rem;
+      background: linear-gradient(180deg, var(--no-surface-2), var(--no-surface));
+      border: 1px solid var(--no-hairline);
+      border-radius: var(--no-radius-card);
+      box-shadow: 0 0 60px rgba(37,99,235,.15), 0 24px 48px rgba(0,0,0,.45);
+    }
+    .login-card h1 { font-size: 1.75rem; font-weight: 700; margin: 0 0 .35rem; color: var(--no-text); }
+    .login-card .sub { color: var(--no-text-2); margin-bottom: 1.75rem; font-size: .9rem; line-height: 1.5; }
+
+    .login-card label { color: var(--no-text); font-size: .85rem; font-weight: 600; margin-bottom: .4rem; }
+    .login-card input {
+      background: var(--no-input); border: 1px solid var(--no-hairline);
+      border-radius: var(--no-radius-ctl); color: var(--no-text);
+      height: 2.75rem; padding: 0 .9rem; transition: border-color .15s ease, box-shadow .15s ease;
+    }
+    .login-card input::placeholder { color: rgba(154,163,178,.6); }
+    .login-card input:focus { border-color: var(--no-accent-hi); box-shadow: 0 0 0 3px var(--no-accent-soft); outline: none; }
+
+    /* Password field with inline show/hide eye toggle (mirrors dashboard).
+       Pinned to the input's own 2.75rem box (top:0 + height) — the wrapper
+       is a line box around an inline-block input, a few px taller than the
+       input (descender slack below), and a button centred on the wrapper
+       sat visibly low. Keep this height in sync with the input height
+       rule above. */
+    .login-card .pw-wrap { position: relative; display: block; }
+    .login-card .pw-wrap input { width: 100%; padding-right: 2.75rem; }
+    .login-card .pw-eye {
+      position: absolute; top: 0; right: 0;
+      width: 2.75rem; height: 2.75rem; padding: 0; margin: 0;
+      background: transparent; border: none; cursor: pointer;
+      font-size: 1rem; line-height: 1;
+      display: inline-flex; align-items: center; justify-content: center;
+      border-radius: 0 var(--no-radius-ctl) var(--no-radius-ctl) 0;
+    }
+    .login-card .pw-eye:hover:not([disabled]) { background: var(--no-input); box-shadow: none; }
+
+    .login-card button {
+      width: 100%; margin-top: .5rem; height: 2.75rem;
+      background: var(--no-accent); border: 1px solid transparent;
+      border-radius: var(--no-radius-ctl); color: #fff; font-weight: 600;
+      letter-spacing: .02em; transition: background .15s ease, box-shadow .15s ease;
+    }
+    .login-card button:hover:not([disabled]) { background: var(--no-accent-hi); box-shadow: 0 6px 20px var(--no-glow); }
+    .login-card button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--no-accent-soft); }
+    .login-card button[disabled] { opacity: .55; pointer-events: none; }
+
+    .login-card .recovery-trigger {
+      width: auto; height: auto; display: block; margin: .9rem auto 0; padding: .3rem;
+      border: 0; background: transparent; color: var(--no-accent-hi);
+      font-size: .85rem; font-weight: 600; letter-spacing: 0;
+    }
+    .login-card .recovery-trigger:hover:not([disabled]) {
+      background: transparent; box-shadow: none; text-decoration: underline; transform: none;
+    }
+    dialog.login-recovery-dialog {
+      inset: 0; width: min(38rem, calc(100vw - 2rem)); min-width: 0;
+      height: fit-content; min-height: 0; max-height: calc(100dvh - 2rem);
+      margin: auto; padding: 0; overflow-y: auto; border: 1px solid var(--no-hairline-2);
+      border-radius: var(--no-radius-card); background: var(--no-surface); color: var(--no-text);
+      box-shadow: 0 24px 70px rgba(0,0,0,.25);
+    }
+    dialog.login-recovery-dialog[open] { display: block; }
+    .login-recovery-dialog::backdrop { background: rgba(18,32,54,.48); backdrop-filter: blur(5px); }
+    .login-recovery-dialog > article {
+      margin: 0; padding: 1.5rem; border: 0; border-radius: 0;
+      background: var(--no-surface); color: var(--no-text); box-shadow: none;
+    }
+    .recovery-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+    .recovery-heading h2 { margin: 0; color: var(--no-text); font-size: 1.3rem; }
+    .login-recovery-dialog .recovery-close {
+      flex: none; width: 2rem; height: 2rem; margin: 0; padding: 0;
+      border: 1px solid var(--no-hairline); background: var(--no-input);
+      color: var(--no-text-2); font-size: 1.3rem; line-height: 1;
+    }
+    .login-recovery-dialog p { margin-bottom: .8rem; color: var(--no-text-2); font-size: .875rem; line-height: 1.6; }
+    .login-recovery-dialog strong { color: var(--no-text); }
+    .login-recovery-dialog code { background: var(--no-input); color: var(--no-text); }
+    .login-recovery-dialog .recovery-note { font-size: .8rem; }
+    .recovery-command-list { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--no-hairline); }
+    .recovery-command-list h3 { margin: 0 0 .4rem; color: var(--no-text); font-size: .95rem; }
+    .recovery-command { margin-top: .9rem; }
+    .recovery-command h4 { margin: 0 0 .4rem; color: var(--no-text); font-size: .8rem; font-weight: 600; }
+    .recovery-command-row { display: flex; align-items: flex-start; gap: .5rem; }
+    .recovery-command-row code {
+      display: block; flex: 1; min-width: 0; padding: .65rem .75rem;
+      border: 1px solid var(--no-hairline); border-radius: var(--no-radius-ctl);
+      font-size: .75rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all;
+    }
+    .login-recovery-dialog .recovery-copy {
+      flex: none; width: auto; margin: 0; padding: .65rem .7rem;
+      border: 1px solid var(--no-hairline); background: var(--no-input);
+      color: var(--no-accent-hi); font-size: .75rem; line-height: 1.6;
+    }
+    .login-recovery-dialog .recovery-feedback { min-height: 1.3em; margin: .5rem 0 0; font-size: .8rem; }
+    html:has(.login-recovery-dialog[open]) { overflow: hidden; }
+    @media (max-width: 480px) {
+      .login-recovery-dialog > article { padding: 1.1rem; }
+      .recovery-command-row { flex-wrap: wrap; }
+      .recovery-command-row code { flex-basis: calc(100% - 4.5rem); }
+    }
+
+    .toast {
+      position: fixed;
+      top: max(1rem, env(safe-area-inset-top));
+      right: max(1rem, env(safe-area-inset-right));
+      max-width: min(22rem, calc(100vw - 2rem));
+      padding: .7rem 1rem;
+      background: var(--no-err); color: #fff; border-radius: var(--no-radius-ctl);
+      font-size: .875rem; z-index: 30; box-shadow: 0 8px 24px rgba(0,0,0,.5);
+      border: 1px solid rgba(255,255,255,.12); overflow-wrap: anywhere;
+    }
+    .toast.warn { background: var(--no-warn); color: #1a1206; }
+    .toast.ok { background: var(--no-ok); color: #06180c; }
+
+    /* Brand: blue uppercase title + short centered underline bar */
+    .branding { text-align: center; margin-bottom: 1.25rem; }
+    .branding .badge {
+      display: inline-block; background: transparent; color: var(--no-accent-hi);
+      padding: 0 0 .6rem; border-radius: 0; font-size: 1.05rem;
+      font-weight: 700; letter-spacing: .18em; text-transform: uppercase;
+      position: relative;
+    }
+    .branding .badge::after {
+      content: ""; position: absolute; left: 50%; bottom: 0; transform: translateX(-50%);
+      width: 40px; height: 3px; border-radius: 999px; background: var(--no-accent);
+    }
+
+    /* ── Version badge (bottom-left corner) ─────────────────── */
+    .version-badge {
+      position: fixed; left: 1rem; bottom: 1rem; z-index: 9;
+      display: inline-flex; align-items: center; gap: .45rem;
+      padding: .35rem .75rem;
+      background: var(--no-surface-2); border: 1px solid var(--no-hairline);
+      border-radius: var(--no-radius-pill);
+      font-size: .75rem; color: var(--no-text-2);
+      text-decoration: none; letter-spacing: .02em;
+      box-shadow: 0 4px 16px rgba(0,0,0,.35);
+      transition: color .15s ease, border-color .15s ease;
+    }
+    .version-badge:hover { color: var(--no-text); border-color: var(--no-hairline-2); }
+    .version-badge svg { width: 14px; height: 14px; fill: currentColor; flex: none; }
+  </style>
+  <link rel="stylesheet" href="/static/modern.css?v=7">
+  <script defer src="/static/theme.js?v=3"></script>
+</head>
+<body>
+  <main class="container" x-data="appLogin()" x-init="probeSession()" x-cloak>
+    <section class="login-visual" aria-label="Psiphon 3X UI overview">
+      <div class="login-brand">
+        <span class="login-brand-mark">P</span>
+        <span class="login-brand-copy"><strong>Psiphon-3X-UI</strong><small>NETWORK CONTROL PLANE</small></span>
+      </div>
+      <div class="login-intro">
+        <p class="eyebrow">Secure egress, clearly managed</p>
+        <h2>Every tunnel, one calm view.</h2>
+      </div>
+    </section>
+    <article class="login-card">
+      <div class="branding">
+        <span class="badge">Psiphon-3X-UI</span>
+      </div>
+      <h1>Sign in</h1>
+      <p class="sub">Use the admin credentials from install.</p>
+
+      <!-- Inline error / status banner -->
+      <template x-if="toast.text">
+        <div class="toast" :class="toast.kind" x-text="toast.text"></div>
+      </template>
+
+      <form @submit.prevent="submit()" autocomplete="on">
+        <label for="user">Username</label>
+        <input id="user" name="user" type="text" autocomplete="username"
+               x-model="form.user" required autofocus
+               :disabled="busy" placeholder="admin">
+
+        <label for="password" style="margin-top:.75rem">Password</label>
+        <span class="pw-wrap">
+          <input id="password" name="password" type="password" autocomplete="current-password"
+                 x-model="form.password" required
+                 :disabled="busy" placeholder="••••••••••"
+                 :type="form.reveal ? 'text' : 'password'">
+          <button type="button" class="pw-eye" @click="form.reveal = !form.reveal"
+                  :aria-pressed="form.reveal"
+                  :title="form.reveal ? 'Hide password' : 'Show password'"
+                  aria-label="Toggle password visibility"
+                  x-text="form.reveal ? '🙈' : '👁'"></button>
+        </span>
+
+        <button type="submit" :disabled="busy" :aria-busy="busy">
+          <span x-show="!busy">Sign in</span>
+          <span x-show="busy">Signing in…</span>
+        </button>
+      </form>
+      <button type="button" class="recovery-trigger" x-ref="recoveryTrigger"
+              @click="openRecovery()" aria-haspopup="dialog"
+              aria-controls="login-recovery" :aria-expanded="recoveryOpen">Can’t sign in?</button>
+    </article>
+
+    <dialog id="login-recovery" class="login-recovery-dialog" x-ref="recoveryDialog"
+            aria-labelledby="recovery-title" aria-describedby="recovery-help"
+            @click="closeRecoveryBackdrop($event)" @close="onRecoveryClosed()">
+      <article>
+        <div class="recovery-heading">
+          <h2 id="recovery-title">Recover panel access</h2>
+          <button type="button" class="recovery-close" @click="closeRecovery()"
+                  aria-label="Close recovery help" autofocus><span aria-hidden="true">×</span></button>
+        </div>
+        <p id="recovery-help">Connect to the <strong>Linux server hosting this panel</strong> over SSH
+          or through your hosting provider’s console. Run the appropriate command below with
+          <strong>sudo or root access</strong>. If someone else manages the server, ask them to help.</p>
+        <p>Enter the new password privately in the terminal, then return here to sign in.
+          A password reset signs out existing panel sessions.</p>
+        <p class="recovery-note">If a command is not found, ask the server administrator to run the current installer once.</p>
+        <div class="recovery-command-list" aria-label="Server recovery commands">
+          <h3>Run on your server</h3>
+          <p class="recovery-note">For the last command, replace <code>new-admin</code> with your desired username.</p>
+          <p class="recovery-feedback" role="status" aria-live="polite" x-text="recoveryMessage"></p>
+          <div class="recovery-command">
+            <h4>Forgot your username?</h4>
+            <div class="recovery-command-row">
+              <code x-ref="usernameCommand">sudo psiphon-3x-ui-admin show-username</code>
+              <button type="button" class="recovery-copy"
+                      @click="copyRecoveryCommand($refs.usernameCommand)" aria-label="Copy username lookup command">Copy</button>
+            </div>
+          </div>
+          <div class="recovery-command">
+            <h4>Forgot your password?</h4>
+            <div class="recovery-command-row">
+              <code x-ref="passwordCommand">sudo psiphon-3x-ui-admin reset-password</code>
+              <button type="button" class="recovery-copy"
+                      @click="copyRecoveryCommand($refs.passwordCommand)" aria-label="Copy password reset command">Copy</button>
+            </div>
+          </div>
+          <div class="recovery-command">
+            <h4>Forgot both?</h4>
+            <div class="recovery-command-row">
+              <code x-ref="credentialsCommand">sudo psiphon-3x-ui-admin reset-password --username new-admin</code>
+              <button type="button" class="recovery-copy"
+                      @click="copyRecoveryCommand($refs.credentialsCommand)" aria-label="Copy username and password reset command">Copy</button>
+            </div>
+          </div>
+        </div>
+      </article>
+    </dialog>
+  </main>
+
+  <!-- Version badge — bottom-left on every screen (also in wizard/dashboard) -->
+  <button type="button" class="theme-toggle theme-toggle--login" data-theme-toggle aria-label="Switch to dark theme" title="Switch to dark theme">
+    <svg class="theme-icon theme-icon--moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.7A8.3 8.3 0 0 1 8.3 3.8 8.5 8.5 0 1 0 20.2 15.7Z"/></svg>
+    <svg class="theme-icon theme-icon--sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
+  </button>
+  <a class="version-badge" href="https://github.com/DonMonro/psiphon-3x-ui" target="_blank" rel="noopener">
+    <!-- GitHub mark (official octocat path, simplified) -->
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+    <span>v1.2.2</span>
+  </a>
+
+  <!-- Alpine.js (same CDN as the management dashboard for cache reuse) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <script>
+    function appLogin() {
+      return {
+        form: { user: "", password: "", reveal: false },
+        busy: false,
+        toast: { text: "", kind: "err" },
+        recoveryOpen: false,
+        recoveryMessage: "",
+
+        openRecovery() {
+          this.recoveryMessage = "";
+          this.$refs.recoveryDialog.showModal();
+          this.recoveryOpen = true;
+        },
+
+        closeRecovery() {
+          this.$refs.recoveryDialog.close();
+        },
+
+        onRecoveryClosed() {
+          this.recoveryOpen = false;
+          this.$refs.recoveryTrigger.focus();
+        },
+
+        closeRecoveryBackdrop(event) {
+          if (event.target !== this.$refs.recoveryDialog) return;
+          const bounds = event.target.getBoundingClientRect();
+          if (event.clientX < bounds.left || event.clientX > bounds.right ||
+              event.clientY < bounds.top || event.clientY > bounds.bottom) this.closeRecovery();
+        },
+
+        async copyRecoveryCommand(element) {
+          const command = element.textContent.trim();
+          try {
+            await navigator.clipboard.writeText(command);
+            this.recoveryMessage = "Command copied. Run it on your server.";
+            return;
+          } catch (_) { /* HTTP panels may not have access to the Clipboard API. */ }
+          try {
+            const selection = window.getSelection();
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            selection.removeAllRanges();
+            selection.addRange(range);
+            if (document.execCommand("copy")) {
+              this.recoveryMessage = "Command copied. Run it on your server.";
+              return;
+            }
+          } catch (_) { /* Leave the visible command available for manual copying. */ }
+          this.recoveryMessage = "Select the command and copy it to your server terminal.";
+        },
+
+        /** If a valid session cookie is already present, jump straight to the
+          * app the operator belongs on: ``/wizard`` before the first-run
+          * setup is done, ``/dashboard`` afterward (see
+          * ``panel.dashboard.router._require_wizard_completed`` for the 409
+          * gate). */
+        async probeSession() {
+          try {
+            const r = await fetch("/api/me", { credentials: "same-origin" });
+            if (!r.ok) return;
+            const body = await r.json();
+            const target = body.wizard_completed ? "/dashboard" : "/wizard";
+            window.location.replace(target);
+          } catch (_) { /* no-op — show the login form */ }
+        },
+
+        /** Common post-login redirector: probe ``GET /api/me`` and dispatch
+          * to ``/wizard`` or ``/dashboard`` based on ``wizard_completed``.
+          * Falls back to ``/dashboard`` if the probe fails (the wizard
+          * itself 409-redirects an authenticated user back to ``/wizard``
+          * when needed, so even a wrong guess auto-corrects on arrival). */
+        async _redirectAfterLogin(okBanner) {
+          if (okBanner) this.banner(okBanner, "ok");
+          try {
+            const r = await fetch("/api/me", { credentials: "same-origin" });
+            if (r.ok) {
+              const body = await r.json();
+              window.location.replace(body.wizard_completed ? "/dashboard" : "/wizard");
+              return;
+            }
+          } catch (_) { /* fall through */ }
+          window.location.replace("/dashboard");
+        },
+
+        /** Show a transient banner; auto-clears after a few seconds. */
+        banner(message, kind) {
+          this.toast = { text: message, kind: kind || "err" };
+          if (kind === "ok") { setTimeout(() => { this.toast.text = ""; }, 1500); }
+          else               { setTimeout(() => { this.toast.text = ""; }, 6000); }
+        },
+
+        /** POST the credentials and redirect on 204. */
+        async submit() {
+          if (this.busy) return;
+          this.busy = true;
+          this.toast.text = "";
+          try {
+            const r = await fetch("/auth/login", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ user: this.form.user.trim(),
+                                     password: this.form.password })
+            });
+            if (r.status === 204) {
+              await this._redirectAfterLogin("Signed in — redirecting…");
+              return;
+            }
+            // Try to surface the FastAPI {"detail": "..."} message verbatim.
+            let detail = "";
+            try { detail = (await r.json()).detail || ""; } catch (_) { /* non-JSON body */ }
+            if (!detail) {
+              detail = ({
+                "401": "invalid username or password",
+                "429": "too many login attempts — wait a minute and try again",
+                "503": "panel not initialised — run the installer first",
+              }[String(r.status)]) || ("unexpected status " + r.status + " from /auth/login");
+            }
+            this.banner(detail, r.status === 429 ? "warn" : "err");
+          } catch (e) {
+            this.banner("network error — could not reach the panel. " +
+                        "Check the URL/port/browser TLS exception.", "err");
+          } finally {
+            this.busy = false;
+          }
+        }
+      };
+    }
+  </script>
+</body>
+</html>
