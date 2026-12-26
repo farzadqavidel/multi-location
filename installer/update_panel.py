@@ -932,6 +932,18 @@ class Updater:
         except UnicodeError as exc:
             raise UpdateError("Managed template is not UTF-8.") from exc
         text = text.replace(DEFAULT_PREFIX, str(self.paths.prefix))
+        # Substitute the project-relative placeholders used by the updater
+        # systemd units (download / install / recover). These are NOT
+        # handled by panel_install.sh — only update_panel.py installs them —
+        # so render() must resolve them from the Paths object. Without this,
+        # the recover service's ExecStart points at "__STATE_DIR__/recovery.py"
+        # (a literal path), the file is never found, the recover unit fails
+        # to start, and psiphon-3x-ui.service (which Requires=recover) aborts
+        # with "Dependency failed".
+        text = text.replace("__INSTALL_PREFIX__", str(self.paths.prefix))
+        text = text.replace("__STATE_DIR__", str(self.paths.state))
+        text = text.replace("__LOCK_DIR__", str(self.paths.lock_dir))
+        text = text.replace("__LIBEXEC_DIR__", str(self.paths.libexec))
         if key == "panel_unit":
             text = re.sub(r"^User=.*$", "User=" + self.user, text, flags=re.M)
             text = re.sub(r"^Group=.*$", "Group=" + self.group, text, flags=re.M)
